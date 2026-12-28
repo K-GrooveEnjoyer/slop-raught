@@ -331,8 +331,7 @@ void puck_settings_init(void)
 	if (stored.version < 17) {
 		g_cfg.pad_sticks = 0;
 	}
-	if (stored.version >= 16 && stored.version < 19) {
-		/* 18 included: see PUCK_SETTINGS_VERSION */
+	if (stored.version >= 16 && stored.version < 18) {
 		/* Gains moved to tenths, so 8 times the old number */
 		static const uint8_t old_def[3] = { 1, 1, 4 };
 		struct puck_settings d;
@@ -346,9 +345,21 @@ void puck_settings_init(void)
 			}
 		}
 	}
-	if (stored.version < 18 && g_cfg.pad_sticks) {
-		/* 17 had one switch for both pads. */
+	if (stored.version < 19 && g_cfg.pad_sticks) {
+		/* 17 and 18 had one switch for both pads. */
 		g_cfg.pad_sticks = PAD_STICK_LEFT | PAD_STICK_RIGHT;
+	}
+	if (stored.version == 18) {
+		/* In 18 C came right after "right", where gl is now. */
+		uint8_t *const map[] = { &g_cfg.map_l4, &g_cfg.map_r4,
+					 &g_cfg.map_l5, &g_cfg.map_r5,
+					 &g_cfg.map_qam };
+
+		for (int k = 0; k < (int)ARRAY_SIZE(map); k++) {
+			if (*map[k] == pad_target_index("gl")) {
+				*map[k] = pad_target_index("c");
+			}
+		}
 	}
 	g_cfg.pad_sticks &= PAD_STICK_LEFT | PAD_STICK_RIGHT | CFG_SPY_OFF |
 			    CFG_LOW_LATENCY;

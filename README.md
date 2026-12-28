@@ -14,6 +14,10 @@ systems that were never meant to touch.
 Pair-Raught is an independent project. It is not affiliated with, endorsed by or sponsored by Nintendo or
 Valve. Nintendo Switch, Joy-Con, Valve, Steam and Steam Controller are trademarks of their respective owners.
 
+> **This is a modified version** of [Inriconus/pair-raught](https://github.com/Inriconus/pair-raught),
+> based on v0.2.2. The changes are listed under [Changes in this fork](#changes-in-this-fork). Report
+> problems with them here, not upstream.
+
 ## What it does
 
 **Steam Controller in, Nintendo controller out.** The controller pairs to the puck the way it pairs to
@@ -62,7 +66,7 @@ Without a controller to hold the chord, such as one paired away to another puck,
 times in a row, pulling it within a second or two the first two times. The third power-up is the Steam
 dongle.
 
-**Off is off.** In every controller type, with the Steam Controller turned off for a couple of seconds,
+**Off is off.** In every controller type, with the Steam Controller turned off for about five seconds,
 the puck leaves USB, so the console frees its player slot, and comes back when the controller does. A puck
 plugged in with the controller off waits for it the same way.
 Steam + Y, held a quarter of a second, turns the controller off.
@@ -78,6 +82,71 @@ cycle. Rumble arrives from the console and is relayed to the controller over RF.
 with mouse" type the right trackpad drives a USB mouse, which works in games that take one, such as
 Factorio. The console's own menus and Nintendo's games do not use a USB mouse; games built for the
 Joy-Con mouse, such as Star Fox, need the Joy-Con pair.
+
+## Changes in this fork
+
+Settings are on the config page. On a fresh flash everything here is off or neutral, except the input
+spy's output and the two items under "Always active".
+
+**Low latency** (Puck tab). RF poll and USB service on a fixed 4 ms deadline instead of a 10 ms sleep
+after each pass. Pro Controller and Pro Controller 2 only. As a Pro Controller 2, each pass decodes the
+whole radio reply and then sends one report with the newest input. Input age
+when the console read it, one session each on one unit (42 s off, 137 s on):
+
+| | Off | On |
+|---|---|---|
+| Average | 8.0 ms | 2.5 ms |
+| 99th percentile | over 15 ms | under 5 ms |
+| New input per second | 89 | 250 |
+
+Age counts from the puck receiving the input. Latency inside the controller, the console and the display
+is not included. The two sessions were on different RF channels.
+
+**Stick snap-back filter** (Controls tab). A released stick springs through center. Measured on one
+controller, the overshoot reached 73 to 79% the other way and was back through center within 16 ms. After a
+release the filter holds the output at center until one of:
+
+- the stick is at 95% or more
+- it has been past *Real move* on one side for 20 ms
+- *Thumb hold* has passed with the touch sensor still active
+- *Window* has passed
+
+| Setting | Default | Suggested start |
+|---|---|---|
+| Window | 0 ms (off) | 60 ms |
+| Real move | 30% | 20% |
+| Thumb hold | 40 ms | 45 ms |
+
+The cost is delay on a reversal through center, in simulation at 4 ms per report: about 12 ms for a full
+one, 16 ms at 60%, and up to *Thumb hold* below *Real move*. Other stick movement is not delayed.
+
+**Stick deadzone** (Controls tab). Radial, per stick, 0 to 40%, rescaled so full travel is still reached.
+
+**Stick viewer** (Controls tab). Raw and filtered stick positions with a release log. Needs the serial
+port, so dongle mode or the Switch 1 Pro Controller. Dongle mode samples about every 11 ms and
+under-reads the peak of a bounce.
+
+**Mapping.** GL and GR are available as targets for the back paddles and QAM. Trackpads as sticks is set
+per side.
+
+**Input spy.** Mapped input state out of pin 006 as UART frames, with an OBS overlay in `tools/input-spy`.
+See "Input overlay for OBS" under [Setting up](#setting-up).
+
+**Play logs** (Debug tab). Latency, radio link, wrong-way stick output and gyro meter. Each has its own
+switch, all off by default, including the gyro meter's session, which upstream always saves. Saved when the controller turns off or changes type, never during play.
+
+Always active:
+
+- A controller that goes quiet in play is polled on every pass and beaconed every 50 ms for 10 s, rather
+  than probed every 100 ms.
+- The puck leaves USB 5 s after the controller goes quiet, up from 2 s, so a short radio dropout does not
+  cost a reconnect.
+
+If the controller drops out, try **RF channel** 76. The default, 18, is inside Wi-Fi channel 1. On the unit
+measured above, lost polls were 3.9% on the default channel in one session and 0.1% and 0.7% on 76 in two.
+
+**Settings.** Upgrading from upstream keeps them. Going back to upstream v0.2.2 resets the main settings to
+defaults, because the record version is newer.
 
 ## What you need
 
@@ -296,9 +365,6 @@ The puck can send a copy of the inputs it gives the console to a PC, for an inpu
 or a log of presses. Its USB port belongs to the console and its radio to the controller, so the copy
 goes out of a spare pin as serial data, into any USB-serial adapter (CP2102, CH340, FT232).
 
-**This has been built and its PC side tested against simulated frames. It has not yet been run on a
-board.**
-
 Wiring, two wires:
 
     puck pin 006 (TX / D1)  ->  adapter RX
@@ -328,15 +394,17 @@ the options are listed at the top of `overlay.html` and `pad.html`.
 Image skins are a folder with a `skin.xml` and PNGs, in the format NintendoSpy, RetroSpy and EmSpy
 use, so their skins and editors work. `skins/outline` is the built-in overlay as images, to copy and
 repaint, and `skins/ticker` is two sticks beside a strip where each press appears, drifts right, slows,
-blends into the ones ahead and fades as it leaves; its speed and width are set in the URL or the skin. `tools/input-spy/skins/README.txt` has the details.
+blends into the ones ahead and fades as it leaves; its speed and width are set in the URL or the
+skin. `tools/input-spy/skins/README.txt` has the details.
 
 What is shown is what the console is told: the mapped buttons, with paddle targets, the face-button
 setting and the chords applied, not the Steam Controller's raw buttons. Motion and the Joy-Con mouse
 are not sent. Console key `s` on the puck's serial console reports whether the spy's UART came up and
 how many frames have gone out.
 
-To compare with and without it, tick "Turn the input spy off" in `RAUGHT.HTM`: the puck then builds
-and sends nothing, with no reflash.
+To stop it, tick **Disable** on the Input spy card in `RAUGHT.HTM`: the puck then builds and sends
+nothing, with no reflash. Firmware from this fork needs input-spy 1.15 or later, since an idle puck sends
+a frame every 2 s and older versions report it disconnected after 1 s.
 
 For smooth motion: OBS draws a Browser source at the rate set in its properties, so for 60 fps tick
 "Use custom frame rate" and set 60 (or run OBS itself at 60). With an FTDI adapter on Windows, set its

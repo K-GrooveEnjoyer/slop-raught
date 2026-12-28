@@ -1,8 +1,8 @@
 /*
  * Input spy. See puck_spy.h for the wire format and why it is a UART.
  *
- * NOT YET RUN ON HARDWARE. It builds; the frame layout is checked against the
- * PC side by tools/input-spy/selftest.py; nothing here has been on a board.
+ * The frame layout is checked against the PC side by
+ * tools/input-spy/selftest.py.
  *
  * A thread of its own at the lowest priority in the firmware, below the RF
  * thread and the console at 7. It only reads the decoded input the output

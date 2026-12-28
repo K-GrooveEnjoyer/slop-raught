@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<skin name="Outline, coloured face buttons" author="Pair-Raught input spy" type="pairraught">
+
+  <!-- Everything at rest. The canvas is as big as this image. -->
+  <background name="Default" image="background.png" />
+
+  <!-- Analog trigger pull: the image is revealed left to right as lt / rt go 0..1 -->
+  <analog name="lt" image="zl_pull.png" x="28" y="12" width="384" height="80" direction="right" />
+  <analog name="rt" image="zr_pull.png" x="868" y="12" width="384" height="80" direction="right" />
+
+  <!-- Shown while the button is held. With ?labels=1 each gets its name as text;
+       label="" keeps the four small ones, which are drawn as their own symbols, bare -->
+  <button name="zl" image="zl.png" x="28" y="12" width="384" height="80" />
+  <button name="zr" image="zr.png" x="868" y="12" width="384" height="80" />
+  <button name="l" image="l.png" x="28" y="92" width="384" height="80" />
+  <button name="r" image="r.png" x="868" y="92" width="384" height="80" />
+  <button name="a" image="a.png" x="1114" y="270" width="124" height="124" />
+  <button name="b" image="b.png" x="1018" y="366" width="124" height="124" />
+  <button name="x" image="x.png" x="1018" y="174" width="124" height="124" />
+  <button name="y" image="y.png" x="922" y="270" width="124" height="124" />
+  <button name="minus" image="minus.png" x="554" y="212" width="92" height="48" label="" />
+  <button name="plus" image="plus.png" x="674" y="190" width="92" height="92" label="" />
+  <button name="capture" image="capture.png" x="564" y="288" width="72" height="72" label="" />
+  <button name="home" image="home.png" x="682" y="286" width="76" height="76" label="" />
+  <button name="gl" image="gl.png" x="28" y="512" width="164" height="68" />
+  <button name="gr" image="gr.png" x="1088" y="512" width="164" height="68" />
+
+  <!-- D-pad: each direction lights its own arm of the cross -->
+  <button name="up" image="dpad_up.png" x="426" y="296" width="100" height="102" />
+  <button name="down" image="dpad_down.png" x="426" y="450" width="100" height="102" />
+  <button name="left" image="dpad_left.png" x="348" y="374" width="102" height="100" />
+  <button name="right" image="dpad_right.png" x="502" y="374" width="102" height="100" />
+
+  <!-- Sticks: the image moves up to xrange / yrange pixels; clickimage shows while clicked -->
+  <stick xname="lx" yname="ly" image="stick_l.png" x="112" y="264" width="144" height="144" xrange="48" yrange="48"
+         clickname="ls" clickimage="stick_l_click.png" />
+  <stick xname="rx" yname="ry" image="stick_r.png" x="742" y="390" width="124" height="124" xrange="38" yrange="38"
+         clickname="rs" clickimage="stick_r_click.png" />
+
+</skin>

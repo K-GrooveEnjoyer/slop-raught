@@ -41,9 +41,8 @@
  *   16      gyro_gain in the bytes 14 left unused
  *   17      pad_sticks in the padding byte at the end
  *   18      gyro_gain in tenths over a 1.25 base, the old defaults moved
- *   19      pad_sticks a bit per side; a stored 1 (both) becomes 3. A record
- *           at 18 is taken to be the input-spy build's, whose 18 was this
- *           change, so its gyro gains still get the move to tenths.
+ *   19      pad_sticks a bit per side; a stored 1 (both) becomes 3. The gl
+ *           and gr targets, placed before c, whose stored index moves.
  */
 #define PUCK_SETTINGS_VERSION 19
 

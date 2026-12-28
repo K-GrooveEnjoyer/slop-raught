@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pair-Raught input overlay</title>
+<!--
+  Outline input display: thick outlines on a transparent background that fill
+  solid when pressed. No controller body, no letters. Drawn for this project.
+
+  OBS: add a Browser source, URL http://127.0.0.1:8777/  width 640, height 300.
+  Nothing else to set: the page background is already transparent.
+
+  Options, added to the URL (combine with &):
+    ?color=ffffff    outline and pressed colour (hex, no #)
+    ?abxy=1          colour the four face buttons instead (A red, B yellow, X blue, Y green)
+    ?labels=1        text labels on the face, shoulder and grip buttons
+    ?hide=gl,gr,capture,home,minus,plus   leave out buttons you never use
+    ?shadow=1        thin dark edge, for footage bright enough to swallow the outlines
+    ?flipy=1         if the sticks move the wrong way vertically
+    ?bg=000000       solid background, only for capture tools without transparency
+  The controller-shaped overlay is still at http://127.0.0.1:8777/pad
+-->
+<style>
+  :root { --c: #ffffff; --a: var(--c); --b: var(--c); --x: var(--c); --y: var(--c); }
+  html, body { margin: 0; background: transparent; overflow: hidden; }
+  svg { display: block; width: 100vw; height: 100vh; }
+  svg.shadow { filter: drop-shadow(0 0 1.5px rgba(0,0,0,.95)); }
+  #all { transition: opacity .25s; }
+  #all.off { opacity: .28; }
+  .o { fill: none; stroke: var(--k, var(--c)); stroke-width: 7; stroke-linejoin: round; }
+  .o.sm { stroke-width: 5; }
+  .o.on { fill: var(--k, var(--c)); }
+  .gate { fill: none; stroke: var(--c); stroke-width: 3; opacity: .45; }
+  .arm { fill: var(--c); visibility: hidden; }
+  .arm.on { visibility: visible; }
+  .lvl { fill: var(--c); opacity: .5; }
+  text { font: 800 20px system-ui, "Segoe UI", sans-serif; fill: var(--c); text-anchor: middle;
+         dominant-baseline: central; pointer-events: none; display: none; }
+  text.s { font-size: 14px; }
+  svg.labels text.lab { display: block; }
+  svg.labels .on + text.lab { fill: #000; }
+  #msg { display: block; font: 600 14px system-ui, sans-serif; }
+</style>
+</head>
+<body>
+<svg id="root" viewBox="0 0 640 300" xmlns="http://www.w3.org/2000/svg">
+ <defs>
+  <!-- one solid cross; only the pressed arm fills, the centre stays open -->
+  <path id="cross" d="M-19 -58 H19 V-19 H58 V19 H19 V58 H-19 V19 H-58 V-19 H-19 Z"/>
+  <clipPath id="ccross"><use href="#cross"/></clipPath>
+  <clipPath id="czl"><rect x="20" y="12" width="180" height="28" rx="14"/></clipPath>
+  <clipPath id="czr"><rect x="440" y="12" width="180" height="28" rx="14"/></clipPath>
+ </defs>
+ <g id="all" class="off">
+  <!-- shoulders: ZL/ZR fill with the analog pull, then go solid on the click -->
+  <g data-b="zl"><rect id="zl-lvl" class="lvl" x="20" y="12" width="0" height="28" clip-path="url(#czl)"/>
+     <rect id="zl" class="o" x="20" y="12" width="180" height="28" rx="14"/><text class="lab" x="110" y="26">ZL</text></g>
+  <g data-b="zr"><rect id="zr-lvl" class="lvl" x="440" y="12" width="0" height="28" clip-path="url(#czr)"/>
+     <rect id="zr" class="o" x="440" y="12" width="180" height="28" rx="14"/><text class="lab" x="530" y="26">ZR</text></g>
+  <g data-b="l"><rect id="l" class="o" x="20" y="52" width="180" height="28" rx="14"/><text class="lab" x="110" y="66">L</text></g>
+  <g data-b="r"><rect id="r" class="o" x="440" y="52" width="180" height="28" rx="14"/><text class="lab" x="530" y="66">R</text></g>
+
+  <!-- left stick -->
+  <circle class="gate" cx="92" cy="168" r="54"/>
+  <g id="ls-g"><circle id="ls" class="o" cx="92" cy="168" r="30"/></g>
+
+  <!-- d-pad -->
+  <g transform="translate(238 212)">
+   <g clip-path="url(#ccross)">
+    <rect id="up" class="arm" x="-19" y="-58" width="38" height="39"/>
+    <rect id="down" class="arm" x="-19" y="19" width="38" height="39"/>
+    <rect id="left" class="arm" x="-58" y="-19" width="39" height="38"/>
+    <rect id="right" class="arm" x="19" y="-19" width="39" height="38"/>
+   </g>
+   <use href="#cross" class="o"/>
+  </g>
+
+  <!-- centre: minus, plus, capture, home, drawn as their own shapes -->
+  <g data-b="minus"><rect id="minus" class="o sm" x="283" y="112" width="34" height="12" rx="6"/></g>
+  <g data-b="plus"><path id="plus" class="o sm" d="M354 101 h12 v11 h11 v12 h-11 v11 h-12 v-11 h-11 v-12 h11 z"/></g>
+  <g data-b="capture"><rect id="capture" class="o sm" x="288" y="150" width="24" height="24" rx="5"/></g>
+  <g data-b="home"><circle id="home" class="o sm" cx="360" cy="162" r="13"/></g>
+
+  <!-- right stick -->
+  <circle class="gate" cx="402" cy="226" r="44"/>
+  <g id="rs-g"><circle id="rs" class="o" cx="402" cy="226" r="25"/></g>
+
+  <!-- face buttons, Nintendo positions -->
+  <g data-b="x" style="--k: var(--x)"><circle id="x" class="o" cx="540" cy="118" r="25"/><text class="lab" x="540" y="118">X</text></g>
+  <g data-b="y" style="--k: var(--y)"><circle id="y" class="o" cx="492" cy="166" r="25"/><text class="lab" x="492" y="166">Y</text></g>
+  <g data-b="a" style="--k: var(--a)"><circle id="a" class="o" cx="588" cy="166" r="25"/><text class="lab" x="588" y="166">A</text></g>
+  <g data-b="b" style="--k: var(--b)"><circle id="b" class="o" cx="540" cy="214" r="25"/><text class="lab" x="540" y="214">B</text></g>
+
+  <!-- grip buttons -->
+  <g data-b="gl"><rect id="gl" class="o sm" x="20" y="262" width="70" height="22" rx="11"/><text class="lab s" x="55" y="273">GL</text></g>
+  <g data-b="gr"><rect id="gr" class="o sm" x="550" y="262" width="70" height="22" rx="11"/><text class="lab s" x="585" y="273">GR</text></g>
+ </g>
+ <text id="msg" x="320" y="286"></text>
+</svg>
+<script>
+(function () {
+  var q = new URLSearchParams(location.search), css = document.documentElement.style;
+  var root = document.getElementById("root");
+  function hex(k) { var v = q.get(k) || ""; return /^[0-9a-f]{3,8}$/i.test(v) ? "#" + v : null; }
+  if (hex("color")) css.setProperty("--c", hex("color"));
+  if (hex("bg")) document.body.style.background = hex("bg");
+  if (q.get("abxy") === "1") {
+    css.setProperty("--a", "#ff3b3b"); css.setProperty("--b", "#ffd60a");
+    css.setProperty("--x", "#2f6bff"); css.setProperty("--y", "#22c55e");
+  }
+  if (q.get("labels") === "1") root.classList.add("labels");
+  if (q.get("shadow") === "1") root.classList.add("shadow");
+  (q.get("hide") || "").split(",").forEach(function (n) {
+    var g = document.querySelector('[data-b="' + n.trim().replace(/[^a-z]/g, "") + '"]');
+    if (g) g.style.display = "none";
+  });
+  var flip = q.get("flipy") === "1" ? -1 : 1, L_REACH = 24, R_REACH = 19, TRIG_W = 180;
+  var names = ["a","b","x","y","up","down","left","right","l","r","zl","zr",
+               "minus","plus","home","capture","ls","rs","gl","gr"];
+  var el = {}; names.forEach(function (n) { el[n] = document.getElementById(n); });
+  var all = document.getElementById("all"), msg = document.getElementById("msg");
+  var lsg = document.getElementById("ls-g"), rsg = document.getElementById("rs-g");
+  var zll = document.getElementById("zl-lvl"), zrl = document.getElementById("zr-lvl");
+
+  function draw(s) {
+    var held = {}; (s.b || []).forEach(function (n) { held[n] = 1; });
+    names.forEach(function (n) { el[n].classList.toggle("on", !!held[n]); });
+    // screen Y grows downward; the controller's stick Y grows upward
+    lsg.setAttribute("transform", "translate(" + s.lx * L_REACH + "," + -s.ly * L_REACH * flip + ")");
+    rsg.setAttribute("transform", "translate(" + s.rx * R_REACH + "," + -s.ry * R_REACH * flip + ")");
+    zll.setAttribute("width", held.zl ? 0 : s.lt * TRIG_W);
+    zrl.setAttribute("width", held.zr ? 0 : s.rt * TRIG_W);
+    all.classList.toggle("off", !s.live);
+    msg.textContent = s.link === false ? "no data from the puck" : (s.live ? "" : "controller off");
+  }
+  window.spyDraw = draw;   // lets a test, or the browser console, set a state by hand
+
+  var latest = null, flash = {}, queued = false;
+  function connect() {
+    var es = new EventSource("/events");
+    es.onmessage = function (e) {
+      // drawn once per frame from the newest update; a tap between frames still shows for one frame
+      var s = JSON.parse(e.data);
+      (s.b || []).forEach(function (n) { flash[n] = 1; });
+      latest = s;
+      if (!queued) { queued = true; requestAnimationFrame(function () {
+        queued = false; var t = latest, b = (t.b || []).slice();
+        if (t.live) for (var n in flash) if (b.indexOf(n) < 0) b.push(n);
+        flash = {}; draw(Object.assign({}, t, { b: b }));
+      }); }
+    };
+    es.onerror = function () {
+      es.close(); all.classList.add("off"); msg.textContent = "overlay server not running";
+      setTimeout(connect, 1500);
+    };
+  }
+  if (q.get("still") !== "1") connect();
+})();
+</script>
+</body>
+</html>

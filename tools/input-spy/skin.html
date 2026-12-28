@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pair-Raught input overlay (image skin)</title>
+<!--
+  Draws a skin folder: skins/<name>/skin.xml plus its PNGs. See skins/README.txt.
+
+  OBS: Browser source, URL http://127.0.0.1:8777/skin/<name>
+       Set the source's width and height to the skin's background size (the
+       page scales the skin to fit whatever size you give it).
+
+  Options, added to the URL (combine with &):
+    ?background=Name   pick one of the skin's <background> entries (default: the first)
+    ?key=black         turn a black background image transparent (for skins drawn on black)
+    ?flipy=1           if the sticks move the wrong way vertically
+    ?lit=ffffff        for a skin whose buttons have lit letters: their colour (hex, no #),
+                       or ?lit=none for no lit letters
+    ?labels=1          text labels on the buttons (?labels=0 turns off a skin's own default)
+    ?labelcolor=ffffff label colour (hex, no #); the dark edge keeps it readable on any image
+  For a skin with a <history> strip (the ticker skins):
+    ?speed=360         how fast a press sets off, in skin pixels a second
+    ?slow=0.45         how much of that speed it still has by the end of the strip
+                       (1 = never slows, 0.2 = slows a lot). It keeps going at that
+                       speed off the end, fading as it leaves.
+    ?width=808         how wide the strip is, in skin pixels: wider holds more presses.
+                       The canvas grows with it, so widen the OBS source to match.
+    ?icons=0.75        how big the presses are drawn, as a fraction of the skin's own size
+    ?stack=70          how much of each press stays solid once they run into each other
+    ?endfade=150       how many pixels at the end of the strip dissolve to nothing
+    ?life=2            optional: also fade a press out after this many seconds
+-->
+<style>
+  html, body { margin: 0; background: transparent; overflow: hidden; }
+  #stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; transition: opacity .25s; will-change: transform; }
+  /* moving parts get layers of their own, so moving them never repaints the rest */
+  .stick { will-change: transform; }
+  #stage.off { opacity: .3; }
+  #stage > * { position: absolute; display: block; }
+  .btn { visibility: hidden; }
+  .lit { background: var(--lit, #ecbe5c); -webkit-mask-size: 100% 100%; mask-size: 100% 100%;
+         -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; }
+  .btn.on { visibility: visible; }
+  .lab { position: absolute; color: var(--lab, #fff); font: 800 20px system-ui, "Segoe UI", sans-serif; line-height: 1;
+         white-space: nowrap; transform: translate(-50%, -50%); pointer-events: none;
+         -webkit-text-stroke: var(--edge, 4px) rgba(0,0,0,.85); paint-order: stroke fill; }
+  .hist { overflow: hidden; }
+  .hist > div { position: absolute; left: 0; top: 0; will-change: transform, opacity; }
+  .hist img { display: block; }
+  /* optional (edge="true" on <history>): a dark rim on each press */
+  .hist.edge img { filter: drop-shadow(0 0 2px rgba(0,0,0,.95)) drop-shadow(0 0 5px rgba(0,0,0,.55)); }
+  .hist .lab { left: 50%; top: 50%; }
+  #msg { position: fixed; left: 0; right: 0; bottom: 6px; text-align: center; color: #fff;
+         font: 600 14px system-ui, sans-serif; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+</style>
+</head>
+<body>
+<div id="stage" class="off"></div>
+<div id="msg"></div>
+<script>
+(function () {
+  // Names a skin may use -> what the puck reports. Left side: any name found
+  // in a skin.xml. Right side: the puck's buttons (a b x y up down left right
+  // l r zl zr minus plus home capture ls rs gl gr) and axes (lx ly rx ry lt rt).
+  // Add a line here to make an old skin's names light up the button you want.
+  var BUTTON_ALIAS = { start: "plus", select: "minus", z: "zr", lstick: "ls", rstick: "rs",
+                       l3: "ls", r3: "rs", "-": "minus", "+": "plus" };
+  var AXIS_ALIAS = { lstick_x: "lx", lstick_y: "ly", stick_x: "lx", stick_y: "ly",
+                     rstick_x: "rx", rstick_y: "ry", cstick_x: "rx", cstick_y: "ry",
+                     trig_l: "lt", trig_r: "rt", zl: "lt", zr: "rt" };
+
+  // Label text per button when labels are on. A skin overrides one with
+  // label="..." on its <button>, or drops it with label="". The d-pad and the
+  // sticks have none unless the skin gives them one.
+  var LABELS = { a: "A", b: "B", x: "X", y: "Y", l: "L", r: "R", zl: "ZL", zr: "ZR",
+                 minus: "\u2212", plus: "+", home: "HOME", capture: "CAP", gl: "GL", gr: "GR" };
+
+  var q = new URLSearchParams(location.search);
+  var name = decodeURIComponent(location.pathname.replace(/^\/skin\//, "").replace(/\/$/, ""));
+  var base = "/skins/" + encodeURIComponent(name) + "/";
+  var stage = document.getElementById("stage"), msg = document.getElementById("msg");
+  var flip = q.get("flipy") === "1" ? -1 : 1;
+  var W = 0, H = 0, buttons = [], sticks = [], analogs = [], ranges = [], labels = [], labelLayer = null;
+  var litColour = "#ecbe5c", hiders = [];
+  var icons = {}, fallbackIcon = {}, hist = null, items = [], was = {}, ticking = false, lastT = 0, want_labels = false;
+
+  function num(e, a, d) { var v = parseFloat(e.getAttribute(a)); return isNaN(v) ? d : v; }
+  function yes(e, a) { return /^(true|1|yes)$/i.test(e.getAttribute(a) || ""); }
+  function src(file) { return base + file.split("/").map(encodeURIComponent).join("/"); }
+  function img(e) {
+    var i = new Image();
+    i.style.left = num(e, "x", 0) + "px"; i.style.top = num(e, "y", 0) + "px";
+    if (e.hasAttribute("width")) i.style.width = num(e, "width", 0) + "px";
+    if (e.hasAttribute("height")) i.style.height = num(e, "height", 0) + "px";
+    i.src = src(e.getAttribute("image"));
+    return i;
+  }
+  // A label centred on an element's box, sized to fit inside it.
+  function label(e, image, text) {
+    function place() {
+      var w = num(e, "width", image.naturalWidth), h = num(e, "height", image.naturalHeight);
+      var d = document.createElement("div"); d.className = "lab"; d.textContent = text;
+      d.style.left = num(e, "x", 0) + w / 2 + "px"; d.style.top = num(e, "y", 0) + h / 2 + "px";
+      d.style.fontSize = Math.max(9, Math.min(h * 0.5, w * 0.8 / (0.62 * text.length))) + "px";
+      labels.push(d);
+      if (labelLayer) labelLayer.appendChild(d);
+    }
+    if (image.complete && image.naturalWidth) place(); else image.addEventListener("load", place);
+  }
+  function fit() {
+    if (!W || !H) return;
+    stage.style.transform = "scale(" + Math.min(innerWidth / W, innerHeight / H) + ")";
+  }
+  function fail(text) { msg.textContent = text; }
+
+  // A background drawn on black: alpha from brightness, so black vanishes and
+  // glowing edges keep their soft falloff.
+  function keyBlack(image) {
+    var c = document.createElement("canvas"); c.width = image.naturalWidth; c.height = image.naturalHeight;
+    var g = c.getContext("2d"); g.drawImage(image, 0, 0);
+    var d = g.getImageData(0, 0, c.width, c.height), p = d.data;
+    for (var i = 0; i < p.length; i += 4) {
+      var m = Math.max(p[i], p[i + 1], p[i + 2]);
+      if (m === 0) { p[i + 3] = 0; continue; }
+      p[i] = p[i] * 255 / m; p[i + 1] = p[i + 1] * 255 / m; p[i + 2] = p[i + 2] * 255 / m;
+      p[i + 3] = p[i + 3] * m / 255;
+    }
+    g.putImageData(d, 0, 0);
+    return c;
+  }
+
+  function build(xml) {
+    var root = xml.documentElement;
+    if (!root || root.nodeName !== "skin") return fail("skin.xml has no <skin> element");
+    var bgs = [].slice.call(root.getElementsByTagName("background"));
+    var want = q.get("background");
+    var bg = bgs.filter(function (b) { return b.getAttribute("name") === want; })[0] || bgs[0];
+
+    want_labels = q.has("labels") ? q.get("labels") === "1" : yes(root, "labels");
+    var ql = (q.get("lit") || "").toLowerCase();
+    litColour = ql === "none" ? "none" : /^[0-9a-f]{3,8}$/.test(ql) ? "#" + ql : (root.getAttribute("lit") || "#ecbe5c");
+    if (litColour !== "none") stage.style.setProperty("--lit", litColour);
+    if (/^(none|0|false)$/i.test(root.getAttribute("labeledge") || "")) stage.style.setProperty("--edge", "0px");
+    var lc = /^[0-9a-f]{3,8}$/i.test(q.get("labelcolor") || "") ? "#" + q.get("labelcolor") : root.getAttribute("labelcolor");
+    if (lc) stage.style.setProperty("--lab", lc);
+
+    function rest() {
+      var seen = {};
+      [].forEach.call(root.children, function (e) {
+        var t = e.nodeName, i;
+        if (t === "detail") {
+          i = img(e); stage.appendChild(i);
+          // hide="up down": not drawn while any of those buttons is held
+          if (e.hasAttribute("hide")) hiders.push({ el: i, when: e.getAttribute("hide").toLowerCase().split(/[\s,]+/).filter(Boolean)
+            .map(function (k) { return BUTTON_ALIAS[k] || k; }) });
+        }
+        else if (t === "button") {
+          i = img(e); i.className = "btn"; stage.appendChild(i);
+          var n = (e.getAttribute("name") || "").toLowerCase();
+          var bn = BUTTON_ALIAS[n] || n;
+          // "up+left" style names: shown only while every button named is held
+          var need = n.split("+").map(function (k) { k = k.trim(); return BUTTON_ALIAS[k] || k; });
+          buttons.push({ el: i, name: bn, need: need });
+          // lit="mask.png": the button's letter, filled with the skin's lit colour while held
+          if (e.hasAttribute("lit") && litColour !== "none") {
+            var g = document.createElement("div"), u = "url(" + src(e.getAttribute("lit")) + ")";
+            g.className = "btn lit"; g.style.left = i.style.left; g.style.top = i.style.top;
+            g.style.webkitMaskImage = u; g.style.maskImage = u;
+            var fitLit = function () {
+              g.style.width = (num(e, "width", i.naturalWidth)) + "px"; g.style.height = (num(e, "height", i.naturalHeight)) + "px";
+            };
+            if (e.hasAttribute("width") || (i.complete && i.naturalWidth)) fitLit(); else i.addEventListener("load", fitLit);
+            stage.appendChild(g);
+            buttons.push({ el: g, name: bn, need: need });
+          }
+          if (need.length > 1) return;
+          if (!fallbackIcon[bn]) fallbackIcon[bn] = { src: i.src, w: num(e, "width", 0), h: num(e, "height", 0),
+                                                      label: e.getAttribute("label") };
+          var text = e.hasAttribute("label") ? e.getAttribute("label") : LABELS[bn];
+          if (want_labels && text && !seen[bn]) { seen[bn] = 1; label(e, i, text); }
+        } else if (t === "rangebutton") {
+          i = img(e); i.className = "btn"; stage.appendChild(i);
+          var a = (e.getAttribute("name") || "").toLowerCase();
+          ranges.push({ el: i, axis: AXIS_ALIAS[a] || a, from: num(e, "from", 0), to: num(e, "to", 1) });
+        } else if (t === "stick") {
+          i = img(e); i.classList.add("stick"); stage.appendChild(i);
+          var xn = (e.getAttribute("xname") || "").toLowerCase(), yn = (e.getAttribute("yname") || "").toLowerCase();
+          var click = (e.getAttribute("clickname") || "").toLowerCase();
+          sticks.push({ el: i, x: AXIS_ALIAS[xn] || xn, y: AXIS_ALIAS[yn] || yn,
+                        x0: num(e, "x", 0), y0: num(e, "y", 0),
+                        xr: num(e, "xrange", 0) * (yes(e, "xreverse") ? -1 : 1),
+                        yr: num(e, "yrange", 0) * (yes(e, "yreverse") ? -1 : 1),
+                        click: BUTTON_ALIAS[click] || click, rest: i.src, src: i.src,
+                        pressed: e.hasAttribute("clickimage") ? src(e.getAttribute("clickimage")) : null });
+          var k = sticks[sticks.length - 1];
+          if (k.click && k.pressed && !fallbackIcon[k.click])
+            fallbackIcon[k.click] = { src: k.pressed, w: num(e, "width", 0), h: num(e, "height", 0), label: null };
+        } else if (t === "icon") {
+          // not drawn in place: what a press of this button looks like in the <history> strip
+          var inm = (e.getAttribute("name") || "").toLowerCase(); inm = BUTTON_ALIAS[inm] || inm;
+          icons[inm] = { src: src(e.getAttribute("image")), w: num(e, "width", 0), h: num(e, "height", 0),
+                         label: e.getAttribute("label") };
+          new Image().src = icons[inm].src;   // warm the cache so the first press is not blank
+        } else if (t === "history" && !hist) {
+          var box = document.createElement("div"); box.className = "hist";
+          box.style.left = num(e, "x", 0) + "px"; box.style.top = num(e, "y", 0) + "px";
+          box.style.width = num(e, "width", 400) + "px"; box.style.height = num(e, "height", 100) + "px";
+          stage.appendChild(box);
+          var pos = function (k, d) { var v = parseFloat(q.get(k)); return v > 0 ? v : num(e, k, d); };
+          hist = { el: box, x: num(e, "x", 0), w: pos("width", 400), h: num(e, "height", 100),
+                   speed: pos("speed", 360), stack: pos("stack", 70),
+                   slow: Math.min(1, Math.max(0.05, pos("slow", 0.45))),
+                   icons: Math.min(4, Math.max(0.1, parseFloat(q.get("icons")) || num(e, "icons", 1))),
+                   life: q.has("life") ? Math.max(0, parseFloat(q.get("life")) || 0) : num(e, "life", 0),
+                   endfade: q.has("endfade") ? Math.max(0, parseFloat(q.get("endfade")) || 0) : num(e, "endfade", 150),
+                   fadein: num(e, "fadein", 0.08), fadeout: num(e, "fadeout", 0.5), gap: num(e, "gap", 10) };
+          box.style.width = hist.w + "px";
+          hist.stack *= hist.icons; hist.gap *= hist.icons;   // spacing follows the size the presses are drawn at
+          if (/^(true|1|yes)$/i.test(e.getAttribute("edge") || "")) box.classList.add("edge");
+          if (hist.endfade > 0) {   // the whole strip dissolves over its last stretch
+            var m = "linear-gradient(to right, #000 calc(100% - " + hist.endfade + "px), transparent 100%)";
+            box.style.webkitMaskImage = m; box.style.maskImage = m;
+          }
+        } else if (t === "analog") {
+          i = img(e); stage.appendChild(i);
+          var an = (e.getAttribute("name") || "").toLowerCase();
+          analogs.push({ el: i, axis: AXIS_ALIAS[an] || an, dir: (e.getAttribute("direction") || "right").toLowerCase(),
+                         rev: yes(e, "reverse") });
+        }
+      });
+      // labels sit above every image, so a pressed button never covers its own
+      labelLayer = document.createElement("div"); labelLayer.style.cssText = "left:0;top:0;width:100%;height:100%";
+      labels.forEach(function (d) { labelLayer.appendChild(d); });
+      stage.appendChild(labelLayer);
+      if (hist && hist.x + hist.w > W) {   // a strip wider than the background: the canvas grows to hold it
+        W = hist.x + hist.w; stage.style.width = W + "px";
+      }
+      document.title = name + " (" + Math.round(W) + " x " + Math.round(H) + ")";
+      fit(); addEventListener("resize", fit);
+      window.spyDraw = draw;
+      if (q.get("still") !== "1") connect();
+    }
+
+    if (!bg) {   // no background: the skin says how big it is
+      W = num(root, "width", 640); H = num(root, "height", 300);
+      stage.style.width = W + "px"; stage.style.height = H + "px";
+      return rest();
+    }
+    var b = new Image();
+    b.onload = function () {
+      W = b.naturalWidth; H = b.naturalHeight;
+      stage.style.width = W + "px"; stage.style.height = H + "px";
+      stage.appendChild(q.get("key") === "black" ? keyBlack(b) : b);
+      rest();
+    };
+    b.onerror = function () { fail("cannot load " + bg.getAttribute("image") + " from skins/" + name); };
+    b.src = src(bg.getAttribute("image"));
+  }
+
+  // --- history strip: each press appears at the left, drifts right, slows, and leaves ---
+  //
+  // A press sets off at `speed` and eases down to `slow` times that by the end
+  // of the strip, so later presses catch up with earlier ones. Where one overlaps
+  // the one ahead of it, it fades across the overlap so the two blend instead of
+  // one covering the other (`stack` pixels of each stay solid). Nothing stops at
+  // the end: a press carries on off the edge, dissolving over the strip's last
+  // `endfade` pixels, and is gone once it is past it.
+  function spawn(name) {
+    var ic = icons[name] || fallbackIcon[name];
+    if (!ic) return;
+    var d = document.createElement("div"), im = new Image(), k = hist.icons;
+    if (ic.w) im.style.width = ic.w * k + "px";
+    if (ic.h) im.style.height = ic.h * k + "px";
+    im.src = ic.src; d.appendChild(im);
+    var it = { el: d, x: 0, base: 0, age: 0, w: (ic.w || hist.h * 0.5) * k, h: (ic.h || hist.h * 0.5) * k, fresh: true };
+    function sized() {
+      it.w = (ic.w || im.naturalWidth) * k; it.h = (ic.h || im.naturalHeight) * k;
+      im.style.width = it.w + "px"; im.style.height = it.h + "px";
+      var text = ic.label !== null && ic.label !== undefined ? ic.label : LABELS[name];
+      if (want_labels && text && !d.querySelector(".lab")) {
+        var l = document.createElement("div"); l.className = "lab"; l.textContent = text;
+        l.style.fontSize = Math.max(9, Math.min(it.h * 0.5, it.w * 0.8 / (0.62 * text.length))) + "px";
+        d.appendChild(l);
+      }
+    }
+    d.style.opacity = 0;
+    hist.el.appendChild(d); items.push(it);   // oldest first; later ones draw on top
+    if (im.complete && im.naturalWidth) sized(); else im.addEventListener("load", sized);
+    if (!ticking) { ticking = true; lastT = performance.now(); requestAnimationFrame(tick); }
+  }
+  // How fast a press moves at a given spot: full speed at the start, easing to
+  // `slow` of it by the end of the strip, and holding that on the way out.
+  function velocity(x) {
+    var u = Math.min(1, Math.max(0, x / hist.w)), ease = u * u * (3 - 2 * u);
+    return hist.speed * (1 - (1 - hist.slow) * ease);
+  }
+  function layout() {
+    var n = items.length, t = new Array(n), i;
+    for (i = 0; i < n; i++) t[i] = items[i].base;
+    // newest to oldest: presses that land together sit side by side, pushing the
+    // earlier ones along; the room each needs shrinks to `stack` further down
+    for (i = n - 2; i >= 0; i--) {
+      var f = Math.min(1, Math.max(0, (t[i] / hist.w - 0.35) / 0.4));
+      var sep = hist.stack + (items[i + 1].w + hist.gap - hist.stack) * (1 - f);
+      t[i] = Math.max(t[i], t[i + 1] + sep);
+    }
+    return t;
+  }
+  function tick(now) {
+    var dt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
+    items.forEach(function (it) { it.age += dt; it.base += velocity(it.base) * dt; });
+    var t = layout(), k = 1 - Math.exp(-dt * 22);
+    items.forEach(function (it, i) {
+      it.base = t[i];   // a press nudged along keeps going from where it was nudged to
+      it.x = it.fresh ? t[i] : it.x + (t[i] - it.x) * k;   // glide to a new spot, never jump
+      it.fresh = false;
+    });
+    // off the end of the strip, or out of time: gone
+    items = items.filter(function (it) {
+      if (it.x >= hist.w || (hist.life > 0 && it.age >= hist.life)) { it.el.remove(); return false; }
+      return true;
+    });
+    items.forEach(function (it, i) {
+      var a = Math.min(1, it.age / hist.fadein);
+      if (hist.life > 0) a = Math.min(a, Math.max(0, (hist.life - it.age) / hist.fadeout));
+      it.el.style.opacity = a;
+      it.el.style.transform = "translate(" + it.x.toFixed(1) + "px," + ((hist.h - it.h) / 2).toFixed(1) + "px)";
+      // blend into the press ahead: solid on the left, fading out across the overlap
+      var ahead = items[i - 1], over = ahead ? it.x + it.w - ahead.x : 0, mask = "";
+      if (over > 1) {   // rounded to whole pixels: the mask is only redrawn when it really changes
+        var solid = Math.max(0, Math.round(it.w - over * 1.15));
+        mask = "linear-gradient(to right, #000 " + solid + "px, transparent " + Math.round(it.w) + "px)";
+      }
+      if (mask !== it.mask) { it.mask = mask; it.el.style.webkitMaskImage = mask; it.el.style.maskImage = mask; }
+    });
+    if (items.length) requestAnimationFrame(tick); else ticking = false;
+  }
+
+  // Input arrives far faster than the screen refreshes (the puck sends up to 250
+  // updates a second). Each update is only noted; the page is drawn once per
+  // frame from the newest one. A button pressed and released between two frames
+  // still shows for one frame, and still lands in the history strip.
+  var latest = null, flash = {}, queued = false;
+  function ingest(s) {
+    var held = {}; (s.b || []).forEach(function (n) { held[n] = 1; flash[n] = 1; });
+    if (hist && s.live) (s.b || []).forEach(function (n) { if (!was[n]) spawn(n); });
+    was = s.live ? held : {};
+    latest = s;
+    if (!queued) { queued = true; requestAnimationFrame(render); }
+  }
+  function set(el, prop, v) {        // write a style only when it changes
+    if (el["_" + prop] !== v) { el["_" + prop] = v; el.style[prop] = v; }
+  }
+  function render() {
+    queued = false;
+    var s = latest; if (!s) return;
+    var held = {}; (s.b || []).forEach(function (n) { held[n] = 1; });
+    if (s.live) for (var n in flash) held[n] = 1;
+    flash = {};
+    buttons.forEach(function (b) {
+      var on = b.need.every(function (k) { return held[k]; });
+      if (b.on !== on) { b.on = on; b.el.classList.toggle("on", on); }
+    });
+    hiders.forEach(function (d) {
+      var gone = d.when.some(function (k) { return held[k]; });
+      if (d.gone !== gone) { d.gone = gone; d.el.style.visibility = gone ? "hidden" : ""; }
+    });
+    ranges.forEach(function (r) {
+      var v = s[r.axis] || 0, on = v >= r.from && v <= r.to;
+      if (r.on !== on) { r.on = on; r.el.classList.toggle("on", on); }
+    });
+    sticks.forEach(function (k) {
+      // moved with a transform from where it rests: no layout, no repaint
+      var dx = ((s[k.x] || 0) * k.xr).toFixed(2), dy = (-(s[k.y] || 0) * k.yr * flip).toFixed(2);   // stick up is screen up
+      set(k.el, "transform", "translate3d(" + dx + "px," + dy + "px,0)");
+      if (k.pressed) {
+        var want = held[k.click] ? k.pressed : k.rest;
+        if (k.src !== want) { k.src = want; k.el.src = want; }
+      }
+    });
+    analogs.forEach(function (a) {
+      var v = Math.max(0, Math.min(1, s[a.axis] || 0)); if (a.rev) v = 1 - v;
+      var hide = ((1 - v) * 100).toFixed(1) + "%";   // inset(top right bottom left)
+      set(a.el, "clipPath", a.dir === "left" ? "inset(0 0 0 " + hide + ")" :
+                            a.dir === "up" ? "inset(" + hide + " 0 0 0)" :
+                            a.dir === "down" ? "inset(0 0 " + hide + " 0)" : "inset(0 " + hide + " 0 0)");
+    });
+    if (stage._off !== !s.live) { stage._off = !s.live; stage.classList.toggle("off", !s.live); }
+    var t = s.link === false ? "no data from the puck" : (s.live ? "" : "controller off");
+    if (msg.textContent !== t) msg.textContent = t;
+  }
+  function draw(s) { ingest(s); render(); }   // immediate, for tests and the browser console
+
+  function connect() {
+    var es = new EventSource("/events");
+    es.onmessage = function (e) { ingest(JSON.parse(e.data)); };
+    es.onerror = function () {
+      es.close(); stage.classList.add("off"); msg.textContent = "overlay server not running";
+      setTimeout(connect, 1500);
+    };
+  }
+
+  if (!name) { fail("no skin named: use /skin/<folder name>"); return; }
+  fetch(base + "skin.xml").then(function (r) {
+    if (!r.ok) throw new Error("skins/" + name + "/skin.xml not found");
+    return r.text();
+  }).then(function (t) {
+    var xml = new DOMParser().parseFromString(t, "application/xml");
+    if (xml.getElementsByTagName("parsererror").length) throw new Error("skins/" + name + "/skin.xml is not valid XML");
+    build(xml);
+  }).catch(function (e) { fail(e.message); });
+})();
+</script>
+</body>
+</html>

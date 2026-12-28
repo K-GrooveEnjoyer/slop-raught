@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pair-Raught input overlay</title>
+<!--
+  OBS Browser source: http://127.0.0.1:8777/pad   suggested size 560 x 330.
+  Options, added to the URL:
+    ?accent=ff4d4d   pressed colour (hex, no #)
+    ?body=1c1f26     pad colour        ?line=e8eaf0   outline and label colour
+    ?flipy=1         if the sticks move the wrong way vertically
+  The pad is a generic two-stick layout drawn for this page.
+-->
+<style>
+  :root { --accent: #ff4d4d; --body: #1c1f26; --line: #e8eaf0; }
+  html, body { margin: 0; background: transparent; overflow: hidden; }
+  svg { display: block; width: 100vw; height: 100vh; }
+  #pad { transition: opacity .25s; }
+  #pad.off { opacity: .3; }
+  .shell { fill: var(--body); stroke: var(--line); stroke-width: 3; }
+  .btn { fill: var(--body); stroke: var(--line); stroke-width: 2.5; }
+  .btn.on { fill: var(--accent); stroke: var(--accent); }
+  .well { fill: none; stroke: var(--line); stroke-width: 2.5; opacity: .55; }
+  .lvl { fill: var(--accent); }
+  text { font: 700 15px system-ui, sans-serif; fill: var(--line); text-anchor: middle;
+         dominant-baseline: central; pointer-events: none; }
+  text.sm { font-size: 11px; }
+  .on + text { fill: #fff; }
+  #msg { font-size: 13px; opacity: .8; }
+</style>
+</head>
+<body>
+<svg viewBox="0 0 560 330" xmlns="http://www.w3.org/2000/svg">
+ <g id="pad" class="off">
+  <!-- triggers and bumpers -->
+  <clipPath id="czl"><rect x="62" y="8" width="96" height="30" rx="10"/></clipPath>
+  <clipPath id="czr"><rect x="402" y="8" width="96" height="30" rx="10"/></clipPath>
+  <rect id="zl" class="btn" x="62" y="8" width="96" height="30" rx="10"/><text x="110" y="23">ZL</text>
+  <rect id="zl-lvl" class="lvl" x="62" y="8" width="0" height="30" clip-path="url(#czl)" opacity=".55"/>
+  <rect id="zr" class="btn" x="402" y="8" width="96" height="30" rx="10"/><text x="450" y="23">ZR</text>
+  <rect id="zr-lvl" class="lvl" x="402" y="8" width="0" height="30" clip-path="url(#czr)" opacity=".55"/>
+  <rect id="l" class="btn" x="52" y="44" width="116" height="22" rx="9"/><text x="110" y="55">L</text>
+  <rect id="r" class="btn" x="392" y="44" width="116" height="22" rx="9"/><text x="450" y="55">R</text>
+
+  <!-- body -->
+  <path class="shell" d="M92 74 H468 Q528 74 540 134 L556 262 Q560 312 520 316 Q488 318 468 284 L440 238 H120 L92 284 Q72 318 40 316 Q0 312 4 262 L20 134 Q32 74 92 74 Z"/>
+
+  <!-- left stick -->
+  <circle class="well" cx="118" cy="138" r="34"/>
+  <g id="ls-g"><circle id="ls" class="btn" cx="118" cy="138" r="22"/><text class="sm" x="118" y="138">LS</text></g>
+
+  <!-- d-pad -->
+  <rect id="up" class="btn" x="184" y="174" width="26" height="28" rx="5"/>
+  <rect id="down" class="btn" x="184" y="226" width="26" height="28" rx="5"/>
+  <rect id="left" class="btn" x="158" y="201" width="28" height="26" rx="5"/>
+  <rect id="right" class="btn" x="208" y="201" width="28" height="26" rx="5"/>
+
+  <!-- centre -->
+  <rect id="minus" class="btn" x="222" y="110" width="30" height="14" rx="7"/><text class="sm" x="237" y="98">−</text>
+  <rect id="plus" class="btn" x="308" y="110" width="30" height="14" rx="7"/><text class="sm" x="323" y="98">+</text>
+  <rect id="capture" class="btn" x="232" y="146" width="22" height="22" rx="5"/><text class="sm" x="243" y="180">CAP</text>
+  <circle id="home" class="btn" cx="317" cy="157" r="12"/><text class="sm" x="317" y="180">HOME</text>
+
+  <!-- face buttons, Nintendo positions -->
+  <circle id="x" class="btn" cx="442" cy="106" r="17"/><text x="442" y="106">X</text>
+  <circle id="y" class="btn" cx="408" cy="138" r="17"/><text x="408" y="138">Y</text>
+  <circle id="a" class="btn" cx="476" cy="138" r="17"/><text x="476" y="138">A</text>
+  <circle id="b" class="btn" cx="442" cy="170" r="17"/><text x="442" y="170">B</text>
+
+  <!-- right stick -->
+  <circle class="well" cx="364" cy="214" r="34"/>
+  <g id="rs-g"><circle id="rs" class="btn" cx="364" cy="214" r="22"/><text class="sm" x="364" y="214">RS</text></g>
+
+  <!-- grip buttons -->
+  <rect id="gl" class="btn" x="30" y="232" width="38" height="46" rx="12"/><text class="sm" x="49" y="255">GL</text>
+  <rect id="gr" class="btn" x="492" y="232" width="38" height="46" rx="12"/><text class="sm" x="511" y="255">GR</text>
+ </g>
+ <text id="msg" x="280" y="300"></text>
+</svg>
+<script>
+(function () {
+  var q = new URLSearchParams(location.search), css = document.documentElement.style;
+  ["accent", "body", "line"].forEach(function (k) {
+    if (/^[0-9a-f]{3,8}$/i.test(q.get(k) || "")) css.setProperty("--" + k, "#" + q.get(k));
+  });
+  var flip = q.get("flipy") === "1" ? -1 : 1, REACH = 13, TRIG_W = 96;
+  var names = ["a","b","x","y","up","down","left","right","l","r","zl","zr",
+               "minus","plus","home","capture","ls","rs","gl","gr"];
+  var el = {}; names.forEach(function (n) { el[n] = document.getElementById(n); });
+  var pad = document.getElementById("pad"), msg = document.getElementById("msg");
+  var lsg = document.getElementById("ls-g"), rsg = document.getElementById("rs-g");
+  var zll = document.getElementById("zl-lvl"), zrl = document.getElementById("zr-lvl");
+
+  function draw(s) {
+    var held = {}; (s.b || []).forEach(function (n) { held[n] = 1; });
+    names.forEach(function (n) { el[n].classList.toggle("on", !!held[n]); });
+    // screen Y grows downward; the controller's stick Y grows upward
+    lsg.setAttribute("transform", "translate(" + s.lx * REACH + "," + -s.ly * REACH * flip + ")");
+    rsg.setAttribute("transform", "translate(" + s.rx * REACH + "," + -s.ry * REACH * flip + ")");
+    zll.setAttribute("width", held.zl ? 0 : s.lt * TRIG_W);
+    zrl.setAttribute("width", held.zr ? 0 : s.rt * TRIG_W);
+    pad.classList.toggle("off", !s.live);
+    msg.textContent = s.link === false ? "no data from the puck" : (s.live ? "" : "controller off");
+  }
+
+  var latest = null, flash = {}, queued = false;
+  function connect() {
+    var es = new EventSource("/events");
+    es.onmessage = function (e) {
+      // drawn once per frame from the newest update; a tap between frames still shows for one frame
+      var s = JSON.parse(e.data);
+      (s.b || []).forEach(function (n) { flash[n] = 1; });
+      latest = s;
+      if (!queued) { queued = true; requestAnimationFrame(function () {
+        queued = false; var t = latest, b = (t.b || []).slice();
+        if (t.live) for (var n in flash) if (b.indexOf(n) < 0) b.push(n);
+        flash = {}; draw(Object.assign({}, t, { b: b }));
+      }); }
+    };
+    es.onerror = function () {
+      es.close(); pad.classList.add("off"); msg.textContent = "overlay server not running";
+      setTimeout(connect, 1500);
+    };
+  }
+  connect();
+})();
+</script>
+</body>
+</html>

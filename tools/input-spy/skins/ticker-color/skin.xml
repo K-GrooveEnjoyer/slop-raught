@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<skin name="Ticker, coloured face buttons" author="Pair-Raught input spy" type="pairraught"
+      labels="true" labelcolor="#10131a" labeledge="none">
+
+  <!-- The two stick rings. The canvas is as big as this image. -->
+  <background name="Default" image="background.png" />
+
+  <!-- Sticks: the image moves up to xrange / yrange pixels; clickimage shows while clicked -->
+  <stick xname="lx" yname="ly" image="stick.png" x="52" y="46" width="128" height="128" xrange="40" yrange="40"
+         clickname="ls" clickimage="stick_click.png" />
+  <stick xname="rx" yname="ry" image="stick.png" x="268" y="46" width="128" height="128" xrange="40" yrange="40"
+         clickname="rs" clickimage="stick_click.png" />
+
+  <!-- The strip where presses appear, drift right, slow down, blend into each other and leave.
+       speed    how fast a press sets off, pixels a second
+       slow     how much of that speed is left by the end of the strip (1 = never slows)
+       width    how wide the strip is: wider holds more presses
+       stack    how much of each press stays solid once they run into each other
+       endfade  how many pixels at the end of the strip dissolve to nothing (0 for none)
+       fadein   seconds.   gap   pixels between presses that land together
+       life     optional: also fade a press out after this many seconds (with fadeout seconds)
+       speed, slow, width, stack, endfade and life can also be tried from the URL: ?speed=250&width=1400 -->
+  <history x="464" y="0" width="808" height="220" speed="360" slow="0.45" stack="70" endfade="150"
+           fadein="0.08" gap="10" />
+
+  <!-- What each press looks like in the strip. label is the text drawn on it:
+       leave it out for the button's own name, label="" for none. -->
+  <icon name="a" image="a.png" width="120" height="120" />
+  <icon name="b" image="b.png" width="120" height="120" />
+  <icon name="x" image="x.png" width="120" height="120" />
+  <icon name="y" image="y.png" width="120" height="120" />
+  <icon name="l" image="pill.png" width="156" height="92" />
+  <icon name="r" image="pill.png" width="156" height="92" />
+  <icon name="zl" image="pill.png" width="156" height="92" />
+  <icon name="zr" image="pill.png" width="156" height="92" />
+  <icon name="gl" image="grip.png" width="140" height="84" />
+  <icon name="gr" image="grip.png" width="140" height="84" />
+  <icon name="ls" image="pill.png" width="156" height="92" label="L3" />
+  <icon name="rs" image="pill.png" width="156" height="92" label="R3" />
+  <icon name="minus" image="minus.png" width="96" height="50" label="" />
+  <icon name="plus" image="plus.png" width="96" height="96" label="" />
+  <icon name="capture" image="capture.png" width="80" height="80" label="" />
+  <icon name="home" image="home.png" width="84" height="84" label="" />
+  <icon name="up" image="dpad_up.png" width="160" height="160" label="" />
+  <icon name="down" image="dpad_down.png" width="160" height="160" label="" />
+  <icon name="left" image="dpad_left.png" width="160" height="160" label="" />
+  <icon name="right" image="dpad_right.png" width="160" height="160" label="" />
+
+</skin>
