@@ -35,8 +35,8 @@ static void puck_tune_defaults(struct puck_tune *t)
 {
 	memset(t, 0, sizeof(*t));
 	t->version = PUCK_TUNE_VERSION;
-	t->snap_ms = 0;
 	t->snap_pct = 50;
+	t->snap_touch = 1;
 }
 
 /* 2.2.0 is the lowest Pro Controller 2 version a console took without
@@ -202,8 +202,11 @@ void puck_settings_init(void)
 		puck_colors_defaults(&g_col);
 	}
 	if (!switch2_store_load_tune(&g_tune, sizeof(g_tune)) ||
-	    g_tune.version != PUCK_TUNE_VERSION) {
+	    g_tune.version < 1 || g_tune.version > PUCK_TUNE_VERSION) {
 		puck_tune_defaults(&g_tune);
+	} else if (g_tune.version < 2) {
+		g_tune.snap_touch = 1;	/* the rest of 2's bytes were zero */
+		g_tune.version = PUCK_TUNE_VERSION;
 	}
 	fw_kept = switch2_store_load_fw(&g_fw, sizeof(g_fw)) &&
 		  g_fw.version == PUCK_FW_VERSION;
@@ -508,8 +511,11 @@ static const struct cfg_field CFG_FIELDS[] = {
 	{ "pad.stick.right",  &g_cfg.pad_sticks,       1, 0, 1, PAD_STICK_RIGHT },
 	{ "spy.off",          &g_cfg.pad_sticks,       1, 0, 1, CFG_SPY_OFF },
 	{ "latency.low",      &g_cfg.pad_sticks,       1, 0, 1, CFG_LOW_LATENCY },
+	{ "stick.deadzone.left",  &g_tune.dz_l,    1, 0, 40 },
+	{ "stick.deadzone.right", &g_tune.dz_r,    1, 0, 40 },
 	{ "stick.snap_ms",    &g_tune.snap_ms,         1, 0, 100 },
 	{ "stick.snap_pct",   &g_tune.snap_pct,        1, 10, 100 },
+	{ "stick.snap_touch", &g_tune.snap_touch,      1, 0, 1 },
 	{ "debug.log",        &switch2_store_debug,    1, 0, 1 },
 	{ "rumble.enabled",   &g_cfg.rumble_enabled,   1, 0, 1 },
 	{ "rumble.strength",  &g_cfg.rumble_scale_pct, 1, 0, 255 },
@@ -986,6 +992,11 @@ void puck_settings_command(char *line)
 	} else if (!strcmp(line, "capdump")) {
 		printk("%s\n", CFG_BEGIN);
 		puck_input_capture_dump();
+		printk("%s\n", CFG_END);
+	} else if (!strcmp(line, "sticks")) {
+		/* The stick viewer, for the config page's Controls tab */
+		printk("%s\n", CFG_BEGIN);
+		puck_input_sticks_dump();
 		printk("%s\n", CFG_END);
 	} else if (!strcmp(line, "imu")) {
 		/* The gyro meter, for the config page's Debug section */

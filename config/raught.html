@@ -95,6 +95,14 @@
   .actions { display:flex; gap:.6rem; flex-wrap:wrap; margin-top:1rem;
              padding-top:.9rem; border-top:1px solid var(--line); }
 
+  .stk { display:grid; grid-template-columns:1fr 1fr; gap:1rem; margin-top:1rem; }
+  .stk figure { margin:0; min-width:0; }
+  .stk canvas { width:100%; height:auto; }
+  .stk canvas, .stk-t { background:var(--bg); border:1px solid var(--line); border-radius:8px;
+    display:block; max-width:100%; }
+  .stk figcaption { color:var(--dim); font-size:.85rem; margin-top:.3rem; }
+  .stk-t { margin-top:1rem; width:100%; height:auto; }
+  .stk-key { margin:.4rem 0 0; color:var(--dim); font-size:.85rem; }
   .log { margin:1rem 0 0; padding:.7rem .8rem; max-height:28rem; overflow:auto;
          background:var(--bg); border:1px solid var(--line); border-radius:.35rem;
          font:.8rem/1.4 ui-monospace, Consolas, monospace; white-space:pre; }
@@ -650,21 +658,68 @@
     </section>
 
     <section data-tab="controls">
+      <h2>Stick viewer</h2>
+      <p class="why">Both sticks live, as the controller sends them (grey) and as the console
+        gets them after the filters below (blue). Let a stick go from full travel and the
+        release log shows how far it bounced past the middle, and whether any of that got
+        through. Works in Steam dongle mode and as a Switch 1 Pro Controller, which have the
+        serial port this page uses.</p>
+      <div class="actions">
+        <button type="button" id="stk-run">Start</button>
+        <button type="button" id="stk-clear">Clear log</button>
+      </div>
+      <div class="stk">
+        <figure><canvas id="stk-l" width="360" height="360"></canvas>
+          <figcaption>Left <span id="stk-lt"></span></figcaption></figure>
+        <figure><canvas id="stk-r" width="360" height="360"></canvas>
+          <figcaption>Right <span id="stk-rt"></span></figcaption></figure>
+      </div>
+      <canvas id="stk-t" class="stk-t" width="600" height="160"></canvas>
+      <p class="hint stk-key">Last second of the stick that moved last, measured along the
+        direction it was pushed: up is that way, down is past the middle the other way.
+        Grey is raw, blue is what the console got, the band is the deadzone.</p>
+      <p class="hint stk-key">Release log: how far past the middle the stick bounced and
+        when, then how much of that the console got. "Thumb sensed" means the touch sensor
+        still felt a thumb during the bounce, so the snap-back filter let it through.</p>
+      <pre id="stk-log" class="log hide"></pre>
+    </section>
+
+    <section data-tab="controls">
+      <h2>Stick deadzone</h2>
+      <p class="why">A circle around the middle where the stick reads as centered. Past its
+        edge the stick is scaled back out, so it still reaches full travel. Set it a little
+        wider than the bounce the viewer measures and the bounce never reaches a game, at
+        the cost of that much travel around the middle.</p>
+      <div class="row">
+        <label>Left stick<div class="hint">In % of full travel. 0 is none</div></label>
+        <div class="ctl" data-slider="stick.deadzone.left"></div>
+      </div>
+      <div class="row">
+        <label>Right stick<div class="hint">In % of full travel. 0 is none</div></label>
+        <div class="ctl" data-slider="stick.deadzone.right"></div>
+      </div>
+    </section>
+
+    <section data-tab="controls">
       <h2>Stick snap-back</h2>
-      <p class="why">When a stick is let go, its spring can carry it past the middle for a
-        few milliseconds, and games read that as a press the other way. This holds
-        that bounce at the middle. Both sticks, every controller type, and the input
-        spy shows the filtered sticks.</p>
+      <p class="why">Holds the bounce at the middle only right after a release, so the area
+        around the middle stays usable the rest of the time. A real move still goes straight
+        through: with a thumb on the stick, when readings keep heading out, or past the
+        pass-through travel.</p>
       <div class="row">
         <label>Window<div class="hint">How long after a release a bounce is held, in ms.
           0 is off. 30 to 50 suits most sticks</div></label>
         <div class="ctl" data-slider="stick.snap_ms"></div>
       </div>
       <div class="row">
-        <label>Pass-through<div class="hint">Travel the other way, in %, that counts as a
-          real flick and goes straight through. Lower lets flicks through sooner;
-          raise it if a big bounce still gets past</div></label>
+        <label>Pass-through<div class="hint">Travel the other way, in %, that always counts
+          as a real move</div></label>
         <div class="ctl" data-slider="stick.snap_pct"></div>
+      </div>
+      <div class="row">
+        <label>Thumb sensor<div class="hint">Never filter while the stick's touch sensor
+          feels a thumb. Turn off only if the viewer shows bounces with touch still on</div></label>
+        <div class="ctl"><input type="checkbox" data-key="stick.snap_touch"></div>
       </div>
     </section>
 
@@ -2419,6 +2474,193 @@
       setStatus(String(e.message || e), 'bad');
     }
   };
+  /* --- the stick viewer ----------------------------------------------------
+   *
+   * $sticks returns every report since the last call: time, raw lx ly rx ry,
+   * the same after the filters, and the touch sensors. Releases are found
+   * here, from the raw samples, with the firmware's own thresholds.
+   */
+  const STK_OUT = 0.40, STK_MID = 0.15, STK_REL_MS = 40, STK_LOOK_MS = 80;
+  let stkTimer = null, stkHist = [], stkLast = 1, stkLog = [];
+  const stkRel = [null, null];	/* per stick: an open release being measured */
+  const stkOutAt = [null, null];	/* per stick: last pushed-out sample */
+  const cssv = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const dzOf = i => (+(document.querySelector(
+    '[data-key="stick.deadzone.' + (i ? 'right' : 'left') + '"]') || {}).value || 0) / 100;
+
+  function stkParse(raw) {
+    const out = [];
+    for (const line of raw.split(/\r?\n/)) {
+      const m = line.match(/^s=([\d,-]+)$/);
+      if (!m) { continue; }
+      const v = m[1].split(',').map(Number);
+      if (v.length < 10) { continue; }
+      out.push({ ms: v[0], raw: v.slice(1, 5).map(n => n / 32767),
+                 out: v.slice(5, 9).map(n => n / 32767), touch: v[9] });
+    }
+    return out;
+  }
+
+  /* Release detection, per stick: out past 40%, then within 40 ms back in
+     the middle or through it. Then 80 ms of watching for the far side. */
+  function stkTrack(e) {
+    for (let k = 0; k < 2; k++) {
+      const x = e.raw[2 * k], y = e.raw[2 * k + 1], m = Math.hypot(x, y);
+      const ox = e.out[2 * k], oy = e.out[2 * k + 1];
+      const r = stkRel[k];
+      if (r) {
+        if (e.ms - r.ms > STK_LOOK_MS) {
+          stkLog.unshift(r); stkLog.length = Math.min(stkLog.length, 12);
+          stkRel[k] = null; stkShowLog();
+        } else {
+          const far = -(x * r.px + y * r.py);
+          if (far > r.over) { r.over = far; r.overMs = e.ms - r.ms; }
+          const ofar = -(ox * r.px + oy * r.py);
+          r.leak = Math.max(r.leak, ofar);
+          if (e.touch & (1 << k)) { r.touchSeen = true; }
+          continue;
+        }
+      }
+      if (m > STK_OUT) {
+        stkOutAt[k] = { ms: e.ms, px: x / m, py: y / m, touch: e.touch & (1 << k) };
+        stkLast = k;
+      } else if (stkOutAt[k]) {
+        const o = stkOutAt[k], dot = x * o.px + y * o.py;
+        if (m < STK_MID || dot < 0) {
+          if (e.ms - o.ms <= STK_REL_MS) {
+            stkRel[k] = { stick: k, ms: e.ms, px: o.px, py: o.py, over: Math.max(0, -dot),
+                          overMs: 0, leak: 0, touchSeen: !!(e.touch & (1 << k)) };
+            stkLast = k;
+          }
+          stkOutAt[k] = null;
+        }
+      }
+    }
+  }
+
+  function stkShowLog() {
+    const pct = v => (v * 100).toFixed(0).padStart(3) + '%';
+    const lines = stkLog.map(r =>
+      (r.stick ? 'R' : 'L') + '  bounce ' + pct(r.over) +
+      (r.over > 0.02 ? ' at ' + String(r.overMs).padStart(2) + ' ms' : '         ') +
+      '  console got ' + pct(r.leak) +
+      (r.touchSeen ? '  thumb sensed' : ''));
+    const tip = [0, 1].map(k => {
+      const rs = stkLog.filter(r => r.stick === k);
+      const w = Math.max(0, ...rs.map(r => r.over)), leak = Math.max(0, ...rs.map(r => r.leak));
+      const side = k ? 'Right' : 'Left';
+      if (w <= 0.02) { return null; }
+      if (leak <= 0.02) { return side + ' worst bounce ' + pct(w).trim() + ', none of it reached the console'; }
+      return side + ' worst bounce ' + pct(w).trim() + ', up to ' + pct(leak).trim() +
+        ' got through; a ' + Math.min(40, Math.ceil(w * 100) + 3) + '% deadzone hides it alone';
+    }).filter(Boolean);
+    $('#stk-log').textContent = (lines.length ? lines.join('\n') :
+      'Push a stick all the way and let it go.') + (tip.length ? '\n\n' + tip.join('\n') : '');
+    $('#stk-log').classList.remove('hide');
+  }
+
+  function stkDrawPad(cv, k) {
+    const g = cv.getContext('2d'), w = cv.width, c = w / 2, R = c - 12;
+    const dim = cssv('--dim'), accent = cssv('--accent'), line = cssv('--line');
+    g.clearRect(0, 0, w, w);
+    g.strokeStyle = line; g.lineWidth = 1;
+    g.beginPath(); g.arc(c, c, R, 0, 7); g.stroke();
+    g.beginPath(); g.moveTo(c - R, c); g.lineTo(c + R, c); g.moveTo(c, c - R); g.lineTo(c, c + R); g.stroke();
+    const dz = dzOf(k);
+    if (dz > 0) {
+      g.fillStyle = accent; g.globalAlpha = 0.15;
+      g.beginPath(); g.arc(c, c, R * dz, 0, 7); g.fill(); g.globalAlpha = 1;
+    }
+    const recent = stkHist.slice(-90);
+    const P = (x, y) => [c + x * R, c - y * R];
+    for (const [key, col, rad] of [['raw', dim, 2], ['out', accent, 2.5]]) {
+      g.fillStyle = col;
+      recent.forEach((e, i) => {
+        g.globalAlpha = 0.15 + 0.85 * (i / recent.length);
+        const [px, py] = P(e[key][2 * k], e[key][2 * k + 1]);
+        g.beginPath(); g.arc(px, py, rad, 0, 7); g.fill();
+      });
+    }
+    g.globalAlpha = 1;
+    const e = stkHist[stkHist.length - 1];
+    if (e) {
+      const [rx, ry] = P(e.raw[2 * k], e.raw[2 * k + 1]);
+      g.strokeStyle = dim; g.lineWidth = 2; g.beginPath(); g.arc(rx, ry, 7, 0, 7); g.stroke();
+      const [ox, oy] = P(e.out[2 * k], e.out[2 * k + 1]);
+      g.fillStyle = accent; g.beginPath(); g.arc(ox, oy, 6, 0, 7); g.fill();
+      $(k ? '#stk-rt' : '#stk-lt').textContent =
+        (e.touch & (1 << k) ? 'thumb on' : 'thumb off') + ', ' +
+        (Math.hypot(e.raw[2 * k], e.raw[2 * k + 1]) * 100).toFixed(0) + '%';
+    }
+  }
+
+  /* The time graph: the last second of one stick, projected on the direction
+     it was last pushed, so a release and its bounce read as up then down. */
+  function stkDrawTime() {
+    const cv = $('#stk-t'), g = cv.getContext('2d'), w = cv.width, h = cv.height;
+    const k = stkLast, dim = cssv('--dim'), accent = cssv('--accent'), line = cssv('--line');
+    g.clearRect(0, 0, w, h);
+    const e0 = stkHist[stkHist.length - 1];
+    if (!e0) { return; }
+    const dir = stkOutAt[k] || stkRel[k] || (stkLog.find(r => r.stick === k)) || { px: 1, py: 0 };
+    const mid = h * 0.6, sc = h * 0.55, dz = dzOf(k);
+    g.fillStyle = accent; g.globalAlpha = 0.12;
+    g.fillRect(0, mid - dz * sc, w, 2 * dz * sc); g.globalAlpha = 1;
+    g.strokeStyle = line; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(0, mid); g.lineTo(w, mid); g.stroke();
+    const t1 = e0.ms, t0 = t1 - 1000;
+    for (const [key, col, lw] of [['raw', dim, 1.5], ['out', accent, 2]]) {
+      g.strokeStyle = col; g.lineWidth = lw; g.beginPath();
+      let first = true;
+      for (const e of stkHist) {
+        if (e.ms < t0) { continue; }
+        const v = e[key][2 * k] * dir.px + e[key][2 * k + 1] * dir.py;
+        const x = (e.ms - t0) / 1000 * w, y = mid - Math.max(-0.75, Math.min(1, v)) * sc;
+        if (first) { g.moveTo(x, y); first = false; } else { g.lineTo(x, y); }
+      }
+      g.stroke();
+    }
+  }
+
+  function stkDraw() {
+    stkDrawPad($('#stk-l'), 0);
+    stkDrawPad($('#stk-r'), 1);
+    stkDrawTime();
+  }
+
+  let stkBusy = false;
+  const stkPoll = async () => {
+    if (!writer) { stkStop(); return; }
+    if (stkBusy) { return; }	/* a slow reply: skip a tick, never queue them */
+    stkBusy = true;
+    try {
+      const r = await send('sticks');
+      const got = stkParse(r.raw || '');
+      for (const e of got) { stkTrack(e); }
+      stkHist.push(...got);
+      if (stkHist.length > 600) { stkHist.splice(0, stkHist.length - 600); }
+      requestAnimationFrame(stkDraw);
+    } catch (e) {
+      setStatus(String(e.message || e), 'bad');
+    } finally {
+      stkBusy = false;
+    }
+  };
+  function stkStop() {
+    clearInterval(stkTimer); stkTimer = null;
+    $('#stk-run').textContent = 'Start';
+  }
+  $('#stk-run').onclick = async () => {
+    if (!writer) { return; }
+    if (stkTimer) { stkStop(); return; }
+    await send('sticks');	/* skip whatever is queued from before */
+    stkHist = [];
+    stkTimer = setInterval(stkPoll, 50);
+    $('#stk-run').textContent = 'Stop';
+    stkShowLog();
+  };
+  $('#stk-clear').onclick = () => { stkLog = []; stkShowLog(); };
+
   /* The gyro meter. $imu returns what arrived since the last one and
      resets, so the page polls it and keeps the totals. */
   let imuTimer = null, imu = null;

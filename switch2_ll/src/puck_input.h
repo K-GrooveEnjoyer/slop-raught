@@ -110,8 +110,13 @@ void puck_input_meter_log(void);
 void puck_input_capture_start(void);
 void puck_input_capture_dump(void);
 
-/* Readings the snap-back filter has held at the middle since boot */
-uint32_t puck_input_snap_held(void);
+/* Snap-back filter counts since boot: far-side readings held at the middle,
+ * windows a thumb on the stick ended, and bounces let through for growing.
+ */
+void puck_input_snap_stats(uint32_t *held, uint32_t *thumb, uint32_t *grew);
+
+/* The stick viewer's feed, every sample since the last call: $sticks */
+void puck_input_sticks_dump(void);
 
 /* Read a slot's current state. Returns false if nothing has been decoded. */
 bool puck_input_get(int slot, struct puck_input *out);

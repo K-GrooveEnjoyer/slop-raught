@@ -220,21 +220,28 @@ extern struct puck_fw g_fw;
 /*
  * STICK TUNING, a record of its own (the settings record is full).
  *
- * snap_ms: the snap-back filter's window, 0 for off. When a stick is let go
- * from past SNAP_OUT_PCT and reaches the middle, its spring carries it
- * through to the other side for a few milliseconds, and a game reads that as
- * a press the other way. For snap_ms after the release, a reading on the far
- * side of the middle is held at the middle unless it goes past snap_pct of
- * full travel, which a real flick does and a bounce does not. A push back the
- * way the stick came ends the window at once.
+ * dz_l, dz_r: a radial deadzone per stick, in % of full travel, 0 for none.
+ * See deadzone() in puck_input.c.
+ *
+ * snap_ms: the snap-back filter's window, 0 for off. A stick let go from far
+ * out springs through the middle to the other side for a few milliseconds,
+ * and a game reads that as a press the other way. For snap_ms after such a
+ * release, readings on the far side are held at the middle. A real move gets
+ * through by any one of: a thumb on the stick's touch sensor (snap_touch),
+ * readings that keep heading out, or travel past snap_pct. See snap_filter().
+ *
+ * Version 2 kept version 1's two bytes where they were and added the rest.
  */
-#define PUCK_TUNE_VERSION 1
+#define PUCK_TUNE_VERSION 2
 
 struct puck_tune {
 	uint8_t version;
 	uint8_t snap_ms;	/* 0 = off */
 	uint8_t snap_pct;	/* far-side travel that counts as meant */
-	uint8_t reserved[5];
+	uint8_t snap_touch;	/* 1 = never while a thumb is on the stick */
+	uint8_t dz_l;		/* left stick deadzone, % */
+	uint8_t dz_r;		/* right stick deadzone, % */
+	uint8_t reserved[2];
 };
 
 extern struct puck_tune g_tune;

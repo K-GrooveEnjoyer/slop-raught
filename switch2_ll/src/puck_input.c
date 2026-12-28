@@ -285,45 +285,61 @@ int puck_input_imu_since(int slot, uint32_t *seq, struct puck_imu *out,
 }
 
 /*
- * THE SNAP-BACK FILTER, g_tune.snap_ms. See struct puck_tune for what it
- * fixes. Each stick is a vector, so a release from a diagonal is caught the
- * same as one from a cardinal, and the far side is wherever the dot product
- * with the last pushed-out position is negative.
+ * THE SNAP-BACK FILTER, g_tune.snap_ms; see struct puck_tune. Each stick is a
+ * vector, so a release from a diagonal is caught like one from a cardinal,
+ * and the far side is wherever the dot product with the last pushed-out
+ * position is negative. Runs on the raw stick, before the deadzone.
  *
  *   OUT     past this the stick counts as pushed out, and its position is
  *           remembered as the direction a release would bounce away from
  *   MID     inside this it counts as back in the middle
- *   RELEASE the most time from last being out to being in the middle: a
- *           spring return takes about 10 to 20 ms, a thumb easing the stick
- *           back takes longer and its stick settles without overshoot
+ *   RELEASE the most time from last being out to reaching the middle (or
+ *           past it): a spring return takes about 10 to 20 ms, a thumb
+ *           easing the stick back takes longer and does not overshoot
+ *
+ * NOT EATING REAL MOVES. Any one of these lets a far-side reading through:
+ *
+ *   touch   the stick's touch sensor says a thumb is on it (snap_touch). A
+ *           stick only springs back once the thumb is off it, so moving it
+ *           left and right by hand is never filtered at all.
+ *   growth  two far-side readings in a row, each further out than the last.
+ *           A bounce peaks once and falls back; a thumb keeps going.
+ *   travel  past snap_pct, which a bounce does not reach.
  */
 #define SNAP_OUT	(32767 * 40 / 100)
 #define SNAP_MID	(32767 * 15 / 100)
 #define SNAP_RELEASE_MS	40
+#define SNAP_GROW_RUN	2
 
 struct snap_stick {
 	int16_t px, py;		/* last position past OUT */
 	uint32_t t_out;		/* when it was last there */
 	uint32_t until;		/* the window's end, while armed */
+	int64_t far_m;		/* last far-side reading's size, squared */
+	uint8_t rising;		/* far-side readings in a row that grew */
 	bool out_seen;
 	bool armed;
 };
 
 static struct snap_stick g_snap[PUCK_HID_SLOTS][2];
-static uint32_t g_snap_held;
+static uint32_t g_snap_held, g_snap_thumb, g_snap_grew;
 
-uint32_t puck_input_snap_held(void)
+void puck_input_snap_stats(uint32_t *held, uint32_t *thumb, uint32_t *grew)
 {
-	return g_snap_held;
+	*held = g_snap_held;
+	*thumb = g_snap_thumb;
+	*grew = g_snap_grew;
 }
 
-static int64_t mag2(int32_t x, int32_t y)
+static inline int64_t mag2(int32_t x, int32_t y)
 {
 	return (int64_t)x * x + (int64_t)y * y;
 }
 
+#define SNAP_SMALL ((int64_t)SNAP_MID * SNAP_MID / 4)
+
 static void snap_filter(struct snap_stick *st, int16_t *x, int16_t *y,
-			uint32_t now)
+			uint32_t now, bool touched)
 {
 	int64_t m = mag2(*x, *y);
 	int64_t thr;
@@ -335,9 +351,14 @@ static void snap_filter(struct snap_stick *st, int16_t *x, int16_t *y,
 	}
 	thr = (int64_t)32767 * g_tune.snap_pct / 100;
 	thr *= thr;
+	touched = touched && g_tune.snap_touch;
 
 	if (st->armed && (int32_t)(now - st->until) >= 0) {
 		st->armed = false;
+	}
+	if (st->armed && touched) {
+		st->armed = false;	/* a thumb is back on it */
+		g_snap_thumb++;
 	}
 
 	if (st->armed) {
@@ -347,9 +368,19 @@ static void snap_filter(struct snap_stick *st, int16_t *x, int16_t *y,
 			st->armed = false;	/* pushed back out the same way */
 		} else if (dot <= 0 && m >= thr) {
 			st->armed = false;	/* a real flick the other way */
+		} else if (dot < 0 && m > st->far_m && m > SNAP_SMALL &&
+			   ++st->rising >= SNAP_GROW_RUN) {
+			st->armed = false;	/* still heading out: a thumb */
+			g_snap_grew++;
 		} else {
-			if (dot < 0 && m > (int64_t)SNAP_MID * SNAP_MID / 4) {
-				g_snap_held++;
+			if (dot < 0) {
+				if (m <= st->far_m) {
+					st->rising = 0;
+				}
+				st->far_m = m;
+				if (m > SNAP_SMALL) {
+					g_snap_held++;
+				}
 			}
 			*x = 0;
 			*y = 0;
@@ -364,20 +395,21 @@ static void snap_filter(struct snap_stick *st, int16_t *x, int16_t *y,
 		st->out_seen = true;
 	} else if (st->out_seen) {
 		/*
-		 * Back in the middle, or already through it: at 4 ms a report,
-		 * a fast spring can go from out on one side to the bounce on
-		 * the other between two readings and never be seen in the
-		 * middle at all.
+		 * Back in the middle, or already through it: at 4 ms a report a
+		 * fast spring can go from out on one side to the bounce on the
+		 * other between two readings, never seen in the middle at all.
 		 */
 		int64_t dot = (int64_t)*x * st->px + (int64_t)*y * st->py;
 
 		if (m < (int64_t)SNAP_MID * SNAP_MID || dot < 0) {
 			st->out_seen = false;
-			if (now - st->t_out <= SNAP_RELEASE_MS &&
+			if (now - st->t_out <= SNAP_RELEASE_MS && !touched &&
 			    (dot >= 0 || m < thr)) {
 				st->armed = true;
 				st->until = now + g_tune.snap_ms;
-				if (dot < 0 && m > (int64_t)SNAP_MID * SNAP_MID / 4) {
+				st->far_m = dot < 0 ? m : 0;
+				st->rising = 0;
+				if (dot < 0 && m > SNAP_SMALL) {
 					g_snap_held++;
 				}
 				*x = 0;
@@ -385,6 +417,93 @@ static void snap_filter(struct snap_stick *st, int16_t *x, int16_t *y,
 			}
 		}
 	}
+}
+
+/*
+ * THE STICK VIEWER's feed, $sticks: every report's sticks before and after
+ * the filters, with the touch sensors, so the config page can draw a release
+ * and show what the console got from it. 4 ms a report, so 128 is half a
+ * second, ample for a page polling every 50 ms.
+ */
+#define STICK_HIST 128
+
+struct stick_sample {
+	uint32_t ms;
+	int16_t raw[4];		/* lx, ly, rx, ry as decoded */
+	int16_t out[4];		/* after the snap-back filter and deadzone */
+	uint8_t touch;		/* 1 left stick, 2 right stick */
+};
+
+static struct stick_sample g_stick[STICK_HIST];
+static uint32_t g_stick_n, g_stick_read;
+
+void puck_input_sticks_dump(void)
+{
+	uint32_t have = g_stick_n;
+	uint32_t from = have - g_stick_read > STICK_HIST ? have - STICK_HIST :
+			g_stick_read;
+	uint32_t h, t, g;
+
+	for (uint32_t i = from; i != have; i++) {
+		const struct stick_sample *e = &g_stick[i % STICK_HIST];
+
+		printk("s=%u,%d,%d,%d,%d,%d,%d,%d,%d,%u\n", e->ms,
+		       e->raw[0], e->raw[1], e->raw[2], e->raw[3],
+		       e->out[0], e->out[1], e->out[2], e->out[3], e->touch);
+	}
+	g_stick_read = have;
+	puck_input_snap_stats(&h, &t, &g);
+	printk("held=%u\nthumb=%u\ngrew=%u\n", h, t, g);
+}
+
+/*
+ * THE STICK DEADZONES, g_tune.dz_l and dz_r, in % of full travel. Radial: a
+ * reading inside the circle is the middle, and outside it the distance past
+ * the edge is stretched back over the whole range, so the stick still
+ * reaches full travel and there is no jump at the edge. Radial rather than a
+ * square per axis, so a diagonal near the middle is not pulled onto an axis.
+ *
+ * A stick let go springs past the middle and back, and a game can read the
+ * overshoot as a press the other way. A deadzone wider than the overshoot
+ * hides it.
+ */
+static uint32_t isqrt64(uint64_t v)
+{
+	uint64_t r = 0, bit = 1ull << 62;
+
+	while (bit > v) {
+		bit >>= 2;
+	}
+	while (bit) {
+		if (v >= r + bit) {
+			v -= r + bit;
+			r = (r >> 1) + bit;
+		} else {
+			r >>= 1;
+		}
+		bit >>= 2;
+	}
+	return (uint32_t)r;
+}
+
+static void deadzone(int16_t *x, int16_t *y, uint8_t pct)
+{
+	const int32_t full = 32767;
+	int32_t dz, m, out;
+
+	if (!pct) {
+		return;
+	}
+	dz = full * pct / 100;
+	m = (int32_t)isqrt64((uint64_t)((int64_t)*x * *x + (int64_t)*y * *y));
+	if (m <= dz) {
+		*x = 0;
+		*y = 0;
+		return;
+	}
+	out = (int32_t)((int64_t)MIN(m, full) - dz) * full / (full - dz);
+	*x = (int16_t)CLAMP((int64_t)*x * out / m, -32768, 32767);
+	*y = (int16_t)CLAMP((int64_t)*y * out / m, -32768, 32767);
 }
 
 bool puck_input_update(int slot, const uint8_t *rep, int len)
@@ -408,9 +527,27 @@ bool puck_input_update(int slot, const uint8_t *rep, int len)
 	in->ry = (int16_t)s16off(rep, 14);
 	{
 		uint32_t now = k_uptime_get_32();
+		struct stick_sample *e = slot ? NULL :
+					 &g_stick[g_stick_n % STICK_HIST];
 
-		snap_filter(&g_snap[slot][0], &in->lx, &in->ly, now);
-		snap_filter(&g_snap[slot][1], &in->rx, &in->ry, now);
+		if (e) {
+			e->ms = now;
+			e->raw[0] = in->lx; e->raw[1] = in->ly;
+			e->raw[2] = in->rx; e->raw[3] = in->ry;
+			e->touch = ((in->buttons & TB_LSTICKT) ? 1 : 0) |
+				   ((in->buttons & TB_RSTICKT) ? 2 : 0);
+		}
+		snap_filter(&g_snap[slot][0], &in->lx, &in->ly, now,
+			    in->buttons & TB_LSTICKT);
+		snap_filter(&g_snap[slot][1], &in->rx, &in->ry, now,
+			    in->buttons & TB_RSTICKT);
+		deadzone(&in->lx, &in->ly, g_tune.dz_l);
+		deadzone(&in->rx, &in->ry, g_tune.dz_r);
+		if (e) {
+			e->out[0] = in->lx; e->out[1] = in->ly;
+			e->out[2] = in->rx; e->out[3] = in->ry;
+			g_stick_n++;
+		}
 	}
 
 	/* Both trackpads, absolute, where SDL's Triton structs put them. Only
