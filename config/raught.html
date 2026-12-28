@@ -688,6 +688,17 @@
     </section>
 
     <section data-tab="controls">
+      <h2>In-game recorder</h2>
+      <p class="why">Wrong-way stick input that actually reached the console the last time you
+        played: a stick pushed one way, then sent the other way for a moment. Saved when the
+        controller turns off or changes type. A small, quick tap you meant can show up too.</p>
+      <div class="actions">
+        <button type="button" id="rev-copy" disabled>Copy</button>
+      </div>
+      <pre id="rev" class="log"></pre>
+    </section>
+
+    <section data-tab="controls">
       <h2>Stick deadzone</h2>
       <p class="why">A circle around the middle where the stick reads as centered. Past its
         edge the stick is scaled back out, so it still reaches full travel. Set it a little
@@ -994,6 +1005,34 @@
       : 'No session saved yet.';
   }
 
+  /* The in-game recorder, $rev: dt:raw:out:touch per sample, along the push. */
+  async function loadRev() {
+    const r = await send('rev');
+    if (r.count === undefined) {
+      $('#rev').textContent = 'No session saved yet.';
+      $('#rev-copy').disabled = true;
+      return;
+    }
+    const L = ['played ' + r.s + ' s, ' + r.releases + ' releases filtered, ' + r.count +
+               ' wrong-way inputs reached the console', r.set];
+    r.note.forEach((n, i) => {
+      const [st, peak, ms, ...v] = n.split(' ');
+      const p = v.map(x => x.split(':').map(Number)).slice(-24);
+      const row = (name, f) => name.padEnd(8) + p.map(x => String(f(x)).padStart(4)).join('');
+      L.push('', '#' + (i + 1) + ' ' + (st === 'R' ? 'right' : 'left') + ', ' + peak +
+             '% the wrong way for ' + ms + ' ms',
+             row('ms', x => x[0]), row('stick', x => x[1]), row('console', x => x[2]),
+             row('thumb', x => x[3] ? 'on' : '-'));
+    });
+    $('#rev').textContent = L.join('\n');
+    $('#rev-copy').disabled = false;
+  }
+  $('#rev-copy').onclick = () => {
+    navigator.clipboard.writeText($('#rev').textContent)
+      .then(() => setStatus('Recording copied', 'ok'))
+      .catch(() => setStatus('Could not copy the recording', 'bad'));
+  };
+
   async function load() {
     const v = await send('get');
     $('#empty').classList.add('hide');
@@ -1025,6 +1064,7 @@
                            ' · changes save immediately';
     paintPad();
     await loadLag();
+    await loadRev();
     setStatus('Loaded', 'ok');
   }
 
@@ -2511,7 +2551,7 @@
    * the same after the filters, and the touch sensors. Releases are found
    * here, from the raw samples, with the firmware's own thresholds.
    */
-  const STK_OUT = 0.40, STK_MID = 0.15, STK_REL_MS = 40, STK_LOOK_MS = 80;
+  const STK_OUT = 0.25, STK_MID = 0.15, STK_REL_MS = 40, STK_LOOK_MS = 80;
   let stkTimer = null, stkHist = [], stkLast = 1, stkLog = [];
   const stkRel = [null, null];	/* per stick: an open release being measured */
   const stkOutAt = [null, null];	/* per stick: last pushed-out sample */
@@ -2532,7 +2572,7 @@
     return out;
   }
 
-  /* Release detection, per stick: out past 40%, then within 40 ms back in
+  /* Release detection, per stick: out past 25%, then within 40 ms back in
      the middle or through it. Then 80 ms of watching for the far side. */
   function stkTrack(e) {
     for (let k = 0; k < 2; k++) {

@@ -650,6 +650,7 @@ static void type_chord(int slot, uint8_t type)
 	if (puck_usb_is_pro()) {
 		puck_input_meter_save(g_cfg.usb_type);
 		switch2_usb_lag_save();
+		puck_input_rev_save();
 	}
 
 	if (!dongle) {

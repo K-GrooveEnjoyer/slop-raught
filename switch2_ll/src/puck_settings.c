@@ -1001,6 +1001,11 @@ void puck_settings_command(char *line)
 		printk("%s\n", CFG_BEGIN);
 		puck_input_sticks_dump();
 		printk("%s\n", CFG_END);
+	} else if (!strcmp(line, "rev")) {
+		/* The in-game recorder, for the config page's Controls tab */
+		printk("%s\n", CFG_BEGIN);
+		puck_input_rev_dump();
+		printk("%s\n", CFG_END);
 	} else if (!strcmp(line, "lag")) {
 		/* The latency readout, for the config page's Latency card */
 		printk("%s\n", CFG_BEGIN);

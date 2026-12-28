@@ -965,3 +965,19 @@ bool switch2_store_load_lag(int synced, void *rec, size_t len)
 	return g_mounted && nvs_read(&fs, NVS_ID_LAG_BASE + (synced ? 1 : 0),
 				     rec, len) == (ssize_t)len;
 }
+
+/* The in-game recorder's last session */
+#define NVS_ID_REV 57
+
+int switch2_store_save_rev(const void *rec, size_t len)
+{
+	if (!g_mounted) {
+		return -EIO;
+	}
+	return nvs_write(&fs, NVS_ID_REV, rec, len) < 0 ? -EIO : 0;
+}
+
+bool switch2_store_load_rev(void *rec, size_t len)
+{
+	return g_mounted && nvs_read(&fs, NVS_ID_REV, rec, len) == (ssize_t)len;
+}
