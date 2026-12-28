@@ -123,6 +123,22 @@ one, 16 ms at 60%, and up to *Thumb hold* below *Real move*. Other stick movemen
 
 **Stick deadzone** (Controls tab). Radial, per stick, 0 to 40%, rescaled so full travel is still reached.
 
+**Stick response curves** (Controls tab). Per stick, applied after the deadzone. Output is the distance
+from center raised to an exponent, with direction and full travel unchanged. Does not apply to the
+trackpads.
+
+| Curve | Exponent | Output at half travel |
+|---|---|---|
+| Linear (default) | 1 | 50% |
+| Aggressive | 0.7 | 62% |
+| Relaxed | 1.5 | 35% |
+| Wide | 2 | 25% |
+| Extra Wide | 3 | 13% |
+| Custom | 0.25 to 4 | |
+
+The names follow Steam Input. Valve does not publish its formulas, so the exponents are not Steam's.
+Exponents below 1 amplify drift around center; use a deadzone with them.
+
 **Stick viewer** (Controls tab). Raw and filtered stick positions with a release log. Needs the serial
 port, so dongle mode or the Switch 1 Pro Controller. Dongle mode samples about every 11 ms and
 under-reads the peak of a bounce.

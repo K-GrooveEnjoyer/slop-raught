@@ -730,12 +730,17 @@ int switch2_store_save_tune(const void *t, size_t len)
 	return nvs_write(&fs, NVS_ID_TUNE, t, len) < 0 ? -EIO : 0;
 }
 
-bool switch2_store_load_tune(void *t, size_t len)
+/* The record grows at its end: one from min_len up loads, the rest as 0. */
+bool switch2_store_load_tune(void *t, size_t min_len, size_t len)
 {
+	ssize_t got;
+
 	if (!g_mounted) {
 		return false;
 	}
-	return nvs_read(&fs, NVS_ID_TUNE, t, len) == (ssize_t)len;
+	memset(t, 0, len);
+	got = nvs_read(&fs, NVS_ID_TUNE, t, len);
+	return got >= (ssize_t)min_len && got <= (ssize_t)len;
 }
 
 #define NVS_ID_FW 48

@@ -221,7 +221,7 @@ bool switch2_store_load_link(void *rec, size_t len);
 int switch2_store_save_rev(const void *rec, size_t len);
 bool switch2_store_load_rev(void *rec, size_t len);
 int switch2_store_save_tune(const void *t, size_t len);
-bool switch2_store_load_tune(void *t, size_t len);
+bool switch2_store_load_tune(void *t, size_t min_len, size_t len);
 int switch2_store_save_fw(const void *fw, size_t len);
 bool switch2_store_load_fw(void *fw, size_t len);
 

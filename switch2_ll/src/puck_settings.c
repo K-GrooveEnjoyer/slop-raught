@@ -38,6 +38,8 @@ static void puck_tune_defaults(struct puck_tune *t)
 	t->version = PUCK_TUNE_VERSION;
 	t->snap_pct = PUCK_SNAP_PCT;
 	t->snap_thumb_ms = PUCK_SNAP_THUMB_MS;
+	t->curve_l = PUCK_CURVE_ONE;
+	t->curve_r = PUCK_CURVE_ONE;
 }
 
 /* 2.2.0 is the lowest Pro Controller 2 version a console took without
@@ -202,7 +204,7 @@ void puck_settings_init(void)
 	    g_col.version != PUCK_COLORS_VERSION) {
 		puck_colors_defaults(&g_col);
 	}
-	if (!switch2_store_load_tune(&g_tune, sizeof(g_tune)) ||
+	if (!switch2_store_load_tune(&g_tune, PUCK_TUNE_MIN_LEN, sizeof(g_tune)) ||
 	    g_tune.version < 1 || g_tune.version > PUCK_TUNE_VERSION) {
 		puck_tune_defaults(&g_tune);
 	} else if (g_tune.version < PUCK_TUNE_VERSION) {
@@ -215,8 +217,12 @@ void puck_settings_init(void)
 		if (g_tune.version < 4) {
 			g_tune.snap_pct = PUCK_SNAP_PCT;
 		}
-		g_tune.record = 0;
-		g_tune.logs = 0;
+		if (g_tune.version < 5) {
+			g_tune.record = 0;
+			g_tune.logs = 0;
+		}
+		g_tune.curve_l = PUCK_CURVE_ONE;
+		g_tune.curve_r = PUCK_CURVE_ONE;
 		g_tune.version = PUCK_TUNE_VERSION;
 	}
 	fw_kept = switch2_store_load_fw(&g_fw, sizeof(g_fw)) &&
@@ -535,6 +541,8 @@ static const struct cfg_field CFG_FIELDS[] = {
 	{ "latency.low",      &g_cfg.pad_sticks,       1, 0, 1, CFG_LOW_LATENCY },
 	{ "stick.deadzone.left",  &g_tune.dz_l,    1, 0, 40 },
 	{ "stick.deadzone.right", &g_tune.dz_r,    1, 0, 40 },
+	{ "stick.curve.left",  &g_tune.curve_l,    1, 5, 80 },
+	{ "stick.curve.right", &g_tune.curve_r,    1, 5, 80 },
 	{ "stick.snap_ms",    &g_tune.snap_ms,         1, 0, 100 },
 	{ "stick.snap_pct",   &g_tune.snap_pct,        1, 10, 100 },
 	{ "stick.snap_thumb_ms", &g_tune.snap_thumb_ms, 1, 0, 100 },

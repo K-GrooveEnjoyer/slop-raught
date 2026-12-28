@@ -546,6 +546,52 @@ static void deadzone(int16_t *x, int16_t *y, uint8_t pct)
 }
 
 /*
+ * THE RESPONSE CURVES, g_tune.curve_l and curve_r: the distance from the
+ * middle raised to a power, in twentieths. Above 1 gives small pushes less,
+ * below 1 more. The direction is kept, and so are the middle and full travel.
+ * Runs after the deadzone, so the curve starts at the deadzone's edge.
+ *
+ * Read from a table, straight lines between points, as powf() is slow without
+ * the FPU. A stick's table is filled when its exponent changes.
+ */
+#define CURVE_SHIFT 7
+#define CURVE_POINTS ((32768 >> CURVE_SHIFT) + 1)
+
+static struct {
+	uint8_t e20;
+	uint16_t at[CURVE_POINTS];
+} g_curve[2];
+
+static void stick_curve(int k, int16_t *x, int16_t *y, uint8_t e20)
+{
+	const int32_t full = 32767;
+	int32_t m, i, out;
+
+	if (!e20 || e20 == PUCK_CURVE_ONE) {
+		return;
+	}
+	if (g_curve[k].e20 != e20) {
+		for (i = 0; i < CURVE_POINTS; i++) {
+			g_curve[k].at[i] = (uint16_t)lroundf(32768.0f *
+				powf(i / (float)(CURVE_POINTS - 1),
+				     e20 / (float)PUCK_CURVE_ONE));
+		}
+		g_curve[k].e20 = e20;
+	}
+	m = (int32_t)isqrt64((uint64_t)((int64_t)*x * *x + (int64_t)*y * *y));
+	/* A corner past full travel is left as it is */
+	if (!m || m >= full) {
+		return;
+	}
+	i = m >> CURVE_SHIFT;
+	out = g_curve[k].at[i] +
+	      (((int32_t)g_curve[k].at[i + 1] - g_curve[k].at[i]) *
+	       (m & ((1 << CURVE_SHIFT) - 1)) >> CURVE_SHIFT);
+	*x = (int16_t)CLAMP((int64_t)*x * out / m, -full, full);
+	*y = (int16_t)CLAMP((int64_t)*y * out / m, -full, full);
+}
+
+/*
  * THE IN-GAME RECORDER. The stick viewer works only in dongle mode, where the
  * controller is polled less often, and finds releases by the filter's own
  * rules, so it cannot show what the filter misses in play. This watches what
@@ -786,6 +832,8 @@ bool puck_input_update(int slot, const uint8_t *rep, int len)
 			    in->buttons & TB_RSTICKT);
 		deadzone(&in->lx, &in->ly, g_tune.dz_l);
 		deadzone(&in->rx, &in->ry, g_tune.dz_r);
+		stick_curve(0, &in->lx, &in->ly, g_tune.curve_l);
+		stick_curve(1, &in->rx, &in->ry, g_tune.curve_r);
 		if (e) {
 			e->out[0] = in->lx; e->out[1] = in->ly;
 			e->out[2] = in->rx; e->out[3] = in->ry;
