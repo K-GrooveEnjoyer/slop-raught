@@ -246,10 +246,20 @@ struct puck_tune {
 	uint8_t dz_l;		/* left stick deadzone, % */
 	uint8_t dz_r;		/* right stick deadzone, % */
 	uint8_t record;		/* 1 = the in-game recorder runs; 0 by default */
-	uint8_t reserved[1];
+	uint8_t log_off;	/* LOG_OFF_*, set to stop one. All run at 0, as
+				 * they did before there were switches. */
 };
 
+#define LOG_OFF_LATENCY	0x01	/* the latency readout, $lag */
+#define LOG_OFF_RADIO	0x02	/* the radio link log, $link */
+#define LOG_OFF_GYRO	0x04	/* the gyro meter's saved session */
+
 extern struct puck_tune g_tune;
+
+static inline bool puck_log_on(uint8_t off_bit)
+{
+	return !(g_tune.log_off & off_bit);
+}
 
 /* The live settings. Read freely; change through puck_settings_save(). */
 extern struct puck_settings g_cfg;

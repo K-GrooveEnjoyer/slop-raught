@@ -993,7 +993,8 @@ static uint8_t rf_poll_radio(int slot, uint32_t rx_win_us)
 	if (!NRF_RADIO->EVENTS_END && NRF_RADIO->EVENTS_ADDRESS) {
 		g_rt_cut++;
 	}
-	if (g_heard == HEARD_NOTHING && !NRF_RADIO->EVENTS_END) {
+	if (g_heard == HEARD_NOTHING && !NRF_RADIO->EVENTS_END &&
+	    puck_log_on(LOG_OFF_RADIO)) {
 		/* Still listening: how loud the channel is without us */
 		t0 = rf_micros();
 		NRF_RADIO->EVENTS_RSSIEND = 0;
@@ -1245,7 +1246,7 @@ static uint8_t rf_poll_slot(int slot)
 	bool was_live = rf_link_slot_live(slot);
 	uint8_t rxlen = rf_poll_radio(slot, RF_RX_WIN_US);
 
-	if (slot == 0) {
+	if (slot == 0 && puck_log_on(LOG_OFF_RADIO)) {
 		link_note(rxlen != 0);
 	}
 	if (slot == 0 && was_live) {

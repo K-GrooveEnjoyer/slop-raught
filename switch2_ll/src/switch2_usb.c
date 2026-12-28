@@ -1214,10 +1214,16 @@ static void lag_collected(uint32_t t)
 
 void switch2_usb_lag_poll(bool answered)
 {
-	unsigned int key = irq_lock();
+	unsigned int key;
 	struct lag_rec *r = lag_now();
 	uint32_t now = k_uptime_get_32();
-	uint32_t quiet = now - g_lag_held.since_ms;
+	uint32_t quiet;
+
+	if (!puck_log_on(LOG_OFF_LATENCY)) {
+		return;
+	}
+	key = irq_lock();
+	quiet = now - g_lag_held.since_ms;
 
 	if (!answered) {
 		g_lag_held.lost++;
@@ -2365,7 +2371,9 @@ static int ns2_request(struct usbd_class_data *const c_data,
 
 	if (ep == EP_ADDR(NS2_EP_INTR_IN)) {
 		if (!err) {
-			lag_collected(rf_micros());
+			if (puck_log_on(LOG_OFF_LATENCY)) {
+				lag_collected(rf_micros());
+			}
 		}
 		atomic_clear_bit(&data->state, NS2_IN_BUSY);
 		if (err && err != -ECONNABORTED) {

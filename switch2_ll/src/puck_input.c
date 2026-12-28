@@ -137,6 +137,12 @@ static void meter_sample(uint32_t ts, int16_t gx, int16_t gy, int16_t gz)
 	meter_add(&g_session, now, ts, g);
 }
 
+/* The page's live meter runs in dongle mode; in play it is only a log */
+static bool meter_wanted(void)
+{
+	return puck_log_on(LOG_OFF_GYRO) || puck_usb_has_dongle();
+}
+
 static void meter_count_report(void)
 {
 	g_meter.reports++;
@@ -835,12 +841,16 @@ bool puck_input_update(int slot, const uint8_t *rep, int len)
 			h->ts = ts;
 			g_hist_n[slot]++;
 			if (slot == 0) {
-				meter_sample(ts, h->gx, h->gy, h->gz);
+				if (meter_wanted()) {
+					meter_sample(ts, h->gx, h->gy, h->gz);
+				}
 				capture_sample(h);
 			}
 		}
 		if (slot == 0) {
-			meter_count_report();
+			if (meter_wanted()) {
+				meter_count_report();
+			}
 		}
 		g_imu_ts[slot] = ts;
 	}

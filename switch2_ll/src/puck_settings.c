@@ -483,6 +483,7 @@ struct cfg_field {
 	uint8_t bytes;		/* 1 or 2 */
 	uint16_t min, max;
 	uint8_t mask;		/* nonzero: the setting is these bits of the byte, read as 0 or 1 */
+	bool inverted;		/* with mask: the bits set mean 0 */
 };
 
 /* One table drives get, set and validation, adding a setting here is enough. */
@@ -523,7 +524,10 @@ static const struct cfg_field CFG_FIELDS[] = {
 	{ "stick.snap_ms",    &g_tune.snap_ms,         1, 0, 100 },
 	{ "stick.snap_pct",   &g_tune.snap_pct,        1, 10, 100 },
 	{ "stick.snap_thumb_ms", &g_tune.snap_thumb_ms, 1, 0, 100 },
-	{ "stick.record",     &g_tune.record,          1, 0, 1 },
+	{ "log.sticks",       &g_tune.record,          1, 0, 1 },
+	{ "log.latency",      &g_tune.log_off, 1, 0, 1, LOG_OFF_LATENCY, true },
+	{ "log.radio",        &g_tune.log_off, 1, 0, 1, LOG_OFF_RADIO, true },
+	{ "log.gyro",         &g_tune.log_off, 1, 0, 1, LOG_OFF_GYRO, true },
 	{ "debug.log",        &switch2_store_debug,    1, 0, 1 },
 	{ "rumble.enabled",   &g_cfg.rumble_enabled,   1, 0, 1 },
 	{ "rumble.strength",  &g_cfg.rumble_scale_pct, 1, 0, 255 },
@@ -561,7 +565,7 @@ static const struct cfg_field CFG_FIELDS[] = {
 static uint16_t field_get(const struct cfg_field *f)
 {
 	if (f->mask) {
-		return (*(uint8_t *)f->val & f->mask) ? 1 : 0;
+		return ((*(uint8_t *)f->val & f->mask) != 0) != f->inverted;
 	}
 	return f->bytes == 2 ? *(uint16_t *)f->val : *(uint8_t *)f->val;
 }
@@ -571,7 +575,7 @@ static void field_set(const struct cfg_field *f, uint16_t v)
 	if (f->mask) {
 		uint8_t *b = f->val;
 
-		*b = v ? (uint8_t)(*b | f->mask) : (uint8_t)(*b & ~f->mask);
+		*b = (v != 0) != f->inverted ? (uint8_t)(*b | f->mask) : (uint8_t)(*b & ~f->mask);
 	} else if (f->bytes == 2) {
 		*(uint16_t *)f->val = v;
 	} else {

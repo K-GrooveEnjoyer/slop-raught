@@ -597,12 +597,6 @@
         <label>Channel<div class="hint">2 to 80</div></label>
         <div class="ctl"><input type="number" data-key="rf.channel" min="2" max="80"></div>
       </div>
-      <p class="hint">Radio link in the last session, saved when the controller turns off or
-        changes type, after 20 seconds or more.</p>
-      <pre id="link" class="log"></pre>
-      <div class="actions">
-        <button type="button" id="link-copy" disabled>Copy</button>
-      </div>
     </section>
 
     <section data-tab="controls">
@@ -660,10 +654,6 @@
           input it got. Applies immediately.</div></label>
         <div class="ctl"><input type="checkbox" data-key="latency.low"></div>
       </div>
-      <p class="hint">Last Pro Controller 2 session with the switch off and on: the age of
-        the input when the console read it, from its arrival at the puck by radio. Saved
-        when the controller turns off or changes type, after 10 seconds or more.</p>
-      <pre id="lag" class="log"></pre>
     </section>
 
     <section data-tab="controls">
@@ -691,23 +681,6 @@
         when, then how much of that the console got. "Thumb off" is how long the
         touch sensor took to notice the thumb had left; keep the thumb hold above it.</p>
       <pre id="stk-log" class="log hide"></pre>
-    </section>
-
-    <section data-tab="controls">
-      <h2>In-game recorder</h2>
-      <p class="why">Wrong-way stick input that actually reached the console the last time you
-        played: a stick pushed one way, then sent the other way for a moment. Saved when the
-        controller turns off or changes type, after 20 seconds or more. The last three releases
-        are listed too. A small, quick tap you meant can show up.</p>
-      <div class="row">
-        <label>Record<div class="hint">Off, the puck keeps no stick history while you play.
-          The last recording stays here until a new one replaces it</div></label>
-        <div class="ctl"><input type="checkbox" data-key="stick.record"></div>
-      </div>
-      <div class="actions">
-        <button type="button" id="rev-copy" disabled>Copy</button>
-      </div>
-      <pre id="rev" class="log"></pre>
     </section>
 
     <section data-tab="controls">
@@ -765,6 +738,53 @@
         <label>Chord hold<div class="hint">How long to hold a type chord, in ms. Steam + Y
           turns the controller off after a short hold</div></label>
         <div class="ctl" data-slider="chord.hold_ms" data-step="50"></div>
+      </div>
+    </section>
+
+    <section data-tab="debug">
+      <h2>Play logs</h2>
+      <p class="why">What the puck notes while you play. Each is saved when the controller
+        turns off or changes type, never during play, and stays here until a new session
+        replaces it. Off, it costs nothing.</p>
+      <div class="row">
+        <label>Latency<div class="hint">How old your input is when the console reads it</div></label>
+        <div class="ctl"><input type="checkbox" data-key="log.latency"></div>
+      </div>
+      <div class="row">
+        <label>Radio link<div class="hint">Dropouts, signal strength and channel noise</div></label>
+        <div class="ctl"><input type="checkbox" data-key="log.radio"></div>
+      </div>
+      <div class="row">
+        <label>Wrong-way sticks<div class="hint">Snap-back that got past the filter</div></label>
+        <div class="ctl"><input type="checkbox" data-key="log.sticks"></div>
+      </div>
+      <div class="row">
+        <label>Gyro meter<div class="hint">The session the debug log prints. The live meter below always works</div></label>
+        <div class="ctl"><input type="checkbox" data-key="log.gyro"></div>
+      </div>
+
+      <h2>Latency</h2>
+      <p class="why">The last Pro Controller 2 session of 10 seconds or more with low latency
+        off and on. Age counts from the input reaching the puck by radio.</p>
+      <pre id="lag" class="log"></pre>
+      <div class="actions">
+        <button type="button" id="lag-copy" disabled>Copy</button>
+      </div>
+
+      <h2>Radio link</h2>
+      <p class="why">The last session of 20 seconds or more, with its ten longest dropouts.</p>
+      <pre id="link" class="log"></pre>
+      <div class="actions">
+        <button type="button" id="link-copy" disabled>Copy</button>
+      </div>
+
+      <h2>Wrong-way sticks</h2>
+      <p class="why">A stick pushed one way, then sent the other way for a moment, in the last
+        session of 20 seconds or more. The last three releases are listed too. A small, quick
+        tap you meant can show up.</p>
+      <pre id="rev" class="log"></pre>
+      <div class="actions">
+        <button type="button" id="rev-copy" disabled>Copy</button>
       </div>
     </section>
 
@@ -992,6 +1012,12 @@
 
   const hex2 = n => n.toString(16).padStart(2, '0');
 
+  $('#lag-copy').onclick = () => {
+    navigator.clipboard.writeText($('#lag').textContent)
+      .then(() => setStatus('Latency copied', 'ok'))
+      .catch(() => setStatus('Could not copy the latency', 'bad'));
+  };
+
   /* The latency readout, $lag: on.* and off.*, whichever have a session. */
   async function loadLag() {
     const r = await send('lag');
@@ -1013,6 +1039,7 @@
       ['dropouts 40 ms+', k => r[k + '.drops']],
       ['longest dropout', k => +r[k + '.drops'] ? r[k + '.drop_max'] + ' ms' : '-'],
     ];
+    $('#lag-copy').disabled = !cols.length;
     $('#lag').textContent = cols.length
       ? rows.map(([n, f]) => n.padEnd(18) + cols.map(k => String(f(k)).padStart(10)).join('')).join('\n')
       : 'No session saved yet.';
