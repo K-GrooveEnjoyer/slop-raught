@@ -650,9 +650,8 @@
         Controller 2 only; dongle mode always runs a 10 ms loop.</p>
       <div class="row">
         <label>Low latency<div class="hint">4 ms loop instead of 10 ms plus poll time.
-          As a Pro Controller 2, each poll is also timed to finish just before the
-          console's next USB read, and a lost poll is retried at once. Applies
-          immediately.</div></label>
+          As a Pro Controller 2, each poll also sends its report itself, with the newest
+          input it got. Applies immediately.</div></label>
         <div class="ctl"><input type="checkbox" data-key="latency.low"></div>
       </div>
       <p class="hint">Last Pro Controller 2 session with the switch off and on: the age of
@@ -973,15 +972,21 @@
     const r = await send('lag');
     const cols = ['off', 'on'].filter(k => +r[k + '.n']);
     const ms = v => (v / 1000).toFixed(1) + ' ms';
+    const per = (k, f) => (r[k + '.' + f] * 1000 / r[k + '.ms']).toFixed(0);
     const rows = [
       ['', k => k],
+      ['played', k => (r[k + '.ms'] / 1000).toFixed(0) + ' s'],
       ['average age', k => ms(r[k + '.avg'])],
       ['99% under', k => +r[k + '.p99_ms'] > 15 ? '15 ms +' : r[k + '.p99_ms'] + ' ms'],
       ['worst', k => ms(r[k + '.max'])],
-      ['reads/s', k => r[k + '.rate']],
+      ['USB wait', k => ms(r[k + '.wait'])],
+      ['USB wait, worst', k => ms(r[k + '.wait_max'])],
+      ['reads/s', k => per(k, 'n')],
+      ['new input/s', k => per(k, 'fresh')],
       ['reports skipped', k => r[k + '.skipped']],
-      ['polls lost', k => k === 'on' ? r['on.missed'] : '-'],
-      ['  saved by retry', k => k === 'on' ? r['on.rescued'] : '-'],
+      ['polls lost', k => (100 * r[k + '.lost'] / Math.max(1, r[k + '.polls'])).toFixed(1) + '%'],
+      ['dropouts 20 ms+', k => r[k + '.drops']],
+      ['longest dropout', k => +r[k + '.drops'] ? r[k + '.drop_max'] + ' ms' : '-'],
     ];
     $('#lag').textContent = cols.length
       ? rows.map(([n, f]) => n.padEnd(18) + cols.map(k => String(f(k)).padStart(10)).join('')).join('\n')

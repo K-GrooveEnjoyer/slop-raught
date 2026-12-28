@@ -63,11 +63,6 @@ static const uint8_t RF_PAIR_BASE[4] = { 0x69, 0x62, 0x65, 0x78 };
 /* Poll reply window, microseconds. Fixed, not tunable. See rf_poll_slot(). */
 #define RF_RX_WIN_US 1200u
 
-/* Low latency only: a reply ends about 350 us into the window, so with not
- * even its address in by now the poll is lost, and there is time for another.
- */
-#define RF_RX_GIVEUP_US 700u
-
 /* How often to probe a slot that is not answering. See rf_link_task(). */
 #define RF_DARK_PROBE_MS 100u
 
@@ -846,6 +841,7 @@ static void rf_decode_f1(int slot, uint8_t rxlen)
 				if (slot == 0) {
 					g_fresh_us = rf_micros();
 					g_fresh_any = true;
+					switch2_usb_lag_fresh();
 				}
 			}
 
@@ -869,11 +865,11 @@ static void rf_decode_f1(int slot, uint8_t rxlen)
 				}
 			}
 
-			/* Synced, rf_link_task() sends once the whole reply is
+			/* Low latency, rf_link_task() sends once the whole reply is
 			 * decoded: from here the first of two reports would
 			 * take the endpoint and the newer one would be skipped.
 			 */
-			if (fresh && slot == 0 && !rf_link_synced()) {
+			if (fresh && slot == 0 && !rf_link_pass_sends()) {
 				switch2_usb_input_ready();
 			}
 
@@ -931,11 +927,10 @@ static void poll_time_add(struct poll_time *p, uint32_t us)
 
 /*
  * The radio half of a poll: send it, listen up to rx_win_us, and return the
- * length of an F-type reply left in rfrx, or 0. With giveup_us set, stop there
- * if no reply has begun. Prints nothing and takes no
+ * length of an F-type reply left in rfrx, or 0. Prints nothing and takes no
  * locks but the relay's spinlock, so it can run in the radio interrupt.
  */
-static uint8_t rf_poll_radio(int slot, uint32_t rx_win_us, uint32_t giveup_us)
+static uint8_t rf_poll_radio(int slot, uint32_t rx_win_us)
 {
 	uint8_t s1 = (uint8_t)(((g_poll_pid[slot]++ & 3) << 1) | 1);
 	uint32_t t_start = rf_micros();
@@ -977,10 +972,6 @@ static uint8_t rf_poll_radio(int slot, uint32_t rx_win_us, uint32_t giveup_us)
 	 */
 	t0 = rf_micros();
 	while (!NRF_RADIO->EVENTS_END && (rf_micros() - t0) < rx_win_us) {
-		if (giveup_us && !NRF_RADIO->EVENTS_ADDRESS &&
-		    (rf_micros() - t0) >= giveup_us) {
-			break;
-		}
 	}
 
 	if (!NRF_RADIO->EVENTS_END && NRF_RADIO->EVENTS_ADDRESS) {
@@ -1073,16 +1064,15 @@ static void rf_poll_process(int slot, uint8_t rxlen)
 
 static uint8_t rf_poll_slot(int slot)
 {
-	/* Slot 0 is the controller the console hears; synced, a poll it did
-	 * not answer, or answered garbled, is tried once more right away
-	 * rather than 4 ms later.
+	/*
+	 * One poll, the full window, no retry. A build that gave up early,
+	 * tried again at once and moved its polls about to suit the USB side
+	 * lost the controller for up to 100 ms at a time.
 	 */
-	bool retry = slot == 0 && rf_link_synced() && rf_link_slot_live(0);
-	uint8_t rxlen = rf_poll_radio(slot, RF_RX_WIN_US,
-				      retry ? RF_RX_GIVEUP_US : 0);
+	bool was_live = rf_link_slot_live(slot);
+	uint8_t rxlen = rf_poll_radio(slot, RF_RX_WIN_US);
 
-	if (retry && !rxlen) {
-		rxlen = rf_poll_radio(slot, RF_RX_WIN_US, RF_RX_GIVEUP_US);
+	if (slot == 0 && was_live) {
 		switch2_usb_lag_poll(rxlen != 0);
 	}
 
@@ -1141,7 +1131,7 @@ void raught_radio_idle_hook(void)
 		rf_link_beacon(0, true);
 	} else {
 		g_share_polls++;
-		rxlen = rf_poll_radio(0, RF_SHARE_RX_WIN_US, 0);
+		rxlen = rf_poll_radio(0, RF_SHARE_RX_WIN_US);
 		if (rxlen) {
 			memcpy(g_share_rx, rfrx, MIN((unsigned)rxlen + 2u,
 						     sizeof(g_share_rx)));
@@ -1284,7 +1274,7 @@ void rf_link_task(void)
 		/* Slot 0 is done: send before the other slots take time. New
 		 * input or not, since the console expects a steady stream.
 		 */
-		if (s == 1 && rf_link_synced()) {
+		if (s == 1 && rf_link_pass_sends()) {
 			switch2_usb_input_ready();
 		}
 
@@ -1388,7 +1378,7 @@ bool rf_link_fast(void)
 	       (puck_usb_is_pro() || puck_usb_is_pro2());
 }
 
-bool rf_link_synced(void)
+bool rf_link_pass_sends(void)
 {
 	return rf_link_fast() && puck_usb_is_pro2() && !g_shared;
 }
@@ -1453,13 +1443,7 @@ static void rf_thread_fn(void *a, void *b, void *c)
 		switch_pro_usb_task();
 		switch_pro_mouse_task();
 
-		uint32_t wait = rf_link_synced() ? switch2_usb_sync_wait_us() : 0;
-
-		if (wait) {
-			/* Timed to the console's reads, see usb_sync.h */
-			fast_next = 0;
-			k_sleep(K_USEC(wait));
-		} else if (rf_link_fast()) {
+		if (rf_link_fast()) {
 			/*
 			 * LOW LATENCY: a fixed deadline every RF_FAST_PERIOD_MS,
 			 * so the pass's own radio time is inside the period

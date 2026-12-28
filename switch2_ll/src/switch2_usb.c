@@ -41,7 +41,6 @@
 #include <math.h>
 
 #include "switch2_usb.h"
-#include "usb_sync.h"
 #include "rf_radio.h"
 #include "switch2_store.h"
 #include "puck_settings.h"
@@ -1113,85 +1112,139 @@ static void ns2_in_fn(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(ns2_in, ns2_in_fn);
 
 /*
- * LOW LATENCY, see usb_sync.h. While rf_link_synced(), each RF pass sends the
- * report itself, and the timer is only a fallback for when passes stop, long
- * enough never to fire between two and take the endpoint first.
+ * LOW LATENCY. While rf_link_pass_sends(), each RF pass sends the report
+ * itself, once the whole radio reply is decoded, and the timer is only a
+ * fallback for when passes stop: long enough never to fire between two and
+ * take the endpoint first.
  */
-#define NS2_IN_SYNCED_MS 12
-
-static struct usb_sync g_sync;
-
-uint32_t switch2_usb_sync_wait_us(void)
-{
-	unsigned int key = irq_lock();
-	struct usb_sync s = g_sync;
-
-	irq_unlock(key);
-	return usb_sync_wait(&s, rf_micros());
-}
+#define NS2_IN_PASS_MS 12
 
 /*
  * THE LATENCY READOUT: how old the input in each report was when the console
  * collected it, counted from the puck receiving it by radio. One set for the
  * low latency switch on, one for off, each kept from its last session, so the
  * two can be compared on the config page.
+ *
+ * Old input and lost polls are set aside until the controller answers again,
+ * and dropped if it never does: turning it off is not latency.
  */
-#define LAG_VERSION	1
+#define LAG_VERSION	2
 #define LAG_BUCKETS	16	/* 1 ms each, the last for everything longer */
-#define LAG_MAX_US	100000u	/* older is a controller gone quiet */
+#define LAG_HOLD_US	((LAG_BUCKETS - 1) * 1000u)
+#define LAG_BACK_MS	400u	/* silent for longer is gone, not a dropout */
+#define LAG_DROP_MS	20u	/* silent this long, then back: a dropout */
 #define LAG_MIN_N	2500u	/* about 10 s; shorter keeps the last one */
+#define LAG_FULL_N	400000u	/* about 27 min, then halved; sums fit in 64 */
 
 struct lag_rec {
 	uint8_t version;
 	uint8_t pad[3];
-	uint32_t n, sum, max;		/* ages, us */
-	uint32_t span_ms;		/* time collecting them */
+	uint32_t n, max;		/* reports collected; oldest, us */
+	uint64_t sum, wait_sum;		/* ages; time waiting on USB, us */
+	uint32_t wait_max;
+	uint32_t ms;			/* session time collecting */
 	uint32_t skipped;		/* reports with one still waiting */
-	uint32_t missed, rescued;	/* radio polls lost, and retried well */
+	uint32_t polls, lost;		/* radio polls */
+	uint32_t drops, drop_max;	/* dropouts; the longest, ms */
+	uint32_t fresh;			/* new reports from the controller */
 	uint32_t hist[LAG_BUCKETS];
 };
 
 static struct lag_rec g_lag[2];
 static uint32_t g_lag_ms;	/* the last collection counted */
 static uint32_t g_tx_stamp;	/* when the report in flight was received */
+static uint32_t g_tx_armed;	/* and when it was handed to USB */
 static bool g_tx_stamped;
+
+/* Set aside until the controller answers */
+static struct {
+	uint32_t n, max, lost;
+	uint64_t sum;
+	uint32_t since_ms;	/* the last answer */
+} g_lag_held;
+
+static struct lag_rec *lag_now(void)
+{
+	return &g_lag[rf_link_pass_sends() ? 1 : 0];
+}
 
 static void lag_collected(uint32_t t)
 {
-	struct lag_rec *r = &g_lag[rf_link_synced() ? 1 : 0];
-	uint32_t age = t - g_tx_stamp;
+	unsigned int key = irq_lock();
+	struct lag_rec *r = lag_now();
+	uint32_t age = t - g_tx_stamp, wait = t - g_tx_armed;
 	uint32_t now = k_uptime_get_32();
 
-	if (!g_tx_stamped || age > LAG_MAX_US) {
+	if (!g_tx_stamped) {
+		irq_unlock(key);
 		return;
 	}
-	r->n++;
-	r->sum += age;		/* us; wraps past an hour, halved below */
-	r->max = MAX(r->max, age);
-	r->hist[MIN(age / 1000u, LAG_BUCKETS - 1u)]++;
-	if (now - g_lag_ms < 100u) {
-		r->span_ms += now - g_lag_ms;
+	if (now - g_lag_ms < 1000u) {
+		r->ms += now - g_lag_ms;
 	}
 	g_lag_ms = now;
-	if (r->sum >= 0x80000000u) {
+	r->wait_sum += wait;
+	r->wait_max = MAX(r->wait_max, wait);
+	if (age >= LAG_HOLD_US) {
+		g_lag_held.n++;
+		g_lag_held.sum += age;
+		g_lag_held.max = MAX(g_lag_held.max, age);
+	} else {
+		r->n++;
+		r->sum += age;
+		r->max = MAX(r->max, age);
+		r->hist[age / 1000u]++;
+	}
+	if (r->n >= LAG_FULL_N) {
 		r->n /= 2;
 		r->sum /= 2;
-		r->span_ms /= 2;
+		r->wait_sum /= 2;
+		r->ms /= 2;
 		r->skipped /= 2;
-		r->missed /= 2;
-		r->rescued /= 2;
+		r->polls /= 2;
+		r->lost /= 2;
+		r->drops /= 2;
+		r->fresh /= 2;
 		for (int i = 0; i < LAG_BUCKETS; i++) {
 			r->hist[i] /= 2;
 		}
 	}
+	irq_unlock(key);
 }
 
-void switch2_usb_lag_poll(bool rescued)
+void switch2_usb_lag_poll(bool answered)
 {
-	struct lag_rec *r = &g_lag[rf_link_synced() ? 1 : 0];
+	unsigned int key = irq_lock();
+	struct lag_rec *r = lag_now();
+	uint32_t now = k_uptime_get_32();
+	uint32_t quiet = now - g_lag_held.since_ms;
 
-	r->missed++;
-	r->rescued += rescued ? 1 : 0;
+	if (!answered) {
+		g_lag_held.lost++;
+		irq_unlock(key);
+		return;
+	}
+	r->polls++;
+	if (quiet <= LAG_BACK_MS) {
+		r->polls += g_lag_held.lost;
+		r->lost += g_lag_held.lost;
+		r->n += g_lag_held.n;
+		r->sum += g_lag_held.sum;
+		r->hist[LAG_BUCKETS - 1] += g_lag_held.n;
+		r->max = MAX(r->max, g_lag_held.max);
+		if (quiet >= LAG_DROP_MS) {
+			r->drops++;
+			r->drop_max = MAX(r->drop_max, quiet);
+		}
+	}
+	memset(&g_lag_held, 0, sizeof(g_lag_held));
+	g_lag_held.since_ms = now;
+	irq_unlock(key);
+}
+
+void switch2_usb_lag_fresh(void)
+{
+	lag_now()->fresh++;
 }
 
 void switch2_usb_lag_save(void)
@@ -1228,11 +1281,14 @@ void switch2_usb_lag_dump(void)
 			}
 		}
 		printk("%s.n=%u\n%s.avg=%u\n%s.max=%u\n%s.p99_ms=%u\n",
-		       name[i], r.n, name[i], r.sum / r.n, name[i], r.max,
-		       name[i], p99 + 1);
-		printk("%s.rate=%u\n%s.skipped=%u\n%s.missed=%u\n%s.rescued=%u\n",
-		       name[i], (unsigned)((uint64_t)r.n * 1000 / MAX(r.span_ms, 1u)),
-		       name[i], r.skipped, name[i], r.missed, name[i], r.rescued);
+		       name[i], r.n, name[i], (unsigned)(r.sum / r.n), name[i],
+		       r.max, name[i], p99 + 1);
+		printk("%s.wait=%u\n%s.wait_max=%u\n%s.ms=%u\n%s.skipped=%u\n",
+		       name[i], (unsigned)(r.wait_sum / r.n), name[i],
+		       r.wait_max, name[i], r.ms, name[i], r.skipped);
+		printk("%s.polls=%u\n%s.lost=%u\n%s.drops=%u\n%s.drop_max=%u\n%s.fresh=%u\n",
+		       name[i], r.polls, name[i], r.lost, name[i], r.drops,
+		       name[i], r.drop_max, name[i], r.fresh);
 	}
 }
 
@@ -2197,6 +2253,7 @@ static void ns2_in_fn(struct k_work *work)
 
 		g_tx_stamped = rf_link_slot_live(0) &&
 			       rf_link_fresh_us(&g_tx_stamp);
+		g_tx_armed = rf_micros();
 		ns2_build_report(report);
 		net_buf_add_mem(buf, report, sizeof(report));
 
@@ -2212,11 +2269,11 @@ static void ns2_in_fn(struct k_work *work)
 			}
 		}
 	} else {
-		g_lag[rf_link_synced() ? 1 : 0].skipped++;
+		lag_now()->skipped++;
 	}
 
 again:
-	k_work_schedule(&ns2_in, K_MSEC(rf_link_synced() ? NS2_IN_SYNCED_MS :
+	k_work_schedule(&ns2_in, K_MSEC(rf_link_pass_sends() ? NS2_IN_PASS_MS :
 					NS2_IN_PERIOD_MS));
 }
 
@@ -2308,12 +2365,7 @@ static int ns2_request(struct usbd_class_data *const c_data,
 
 	if (ep == EP_ADDR(NS2_EP_INTR_IN)) {
 		if (!err) {
-			uint32_t t = rf_micros();
-			unsigned int key = irq_lock();
-
-			usb_sync_read(&g_sync, t);
-			irq_unlock(key);
-			lag_collected(t);
+			lag_collected(rf_micros());
 		}
 		atomic_clear_bit(&data->state, NS2_IN_BUSY);
 		if (err && err != -ECONNABORTED) {
