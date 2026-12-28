@@ -245,7 +245,8 @@ struct puck_tune {
 	uint8_t snap_thumb_ms;	/* the most to hold with a thumb still felt */
 	uint8_t dz_l;		/* left stick deadzone, % */
 	uint8_t dz_r;		/* right stick deadzone, % */
-	uint8_t reserved[2];
+	uint8_t record;		/* 1 = the in-game recorder runs; 0 by default */
+	uint8_t reserved[1];
 };
 
 extern struct puck_tune g_tune;

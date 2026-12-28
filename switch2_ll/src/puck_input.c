@@ -735,6 +735,14 @@ void puck_input_rev_dump(void)
 	}
 }
 
+/* The stick history is for the viewer, in dongle mode, and the recorder. In
+ * play with the recorder off nothing reads it, so nothing is kept.
+ */
+static inline bool sticks_wanted(void)
+{
+	return g_tune.record || puck_usb_has_dongle();
+}
+
 bool puck_input_update(int slot, const uint8_t *rep, int len)
 {
 	struct puck_input *in;
@@ -756,7 +764,7 @@ bool puck_input_update(int slot, const uint8_t *rep, int len)
 	in->ry = (int16_t)s16off(rep, 14);
 	{
 		uint32_t now = k_uptime_get_32();
-		struct stick_sample *e = slot ? NULL :
+		struct stick_sample *e = slot || !sticks_wanted() ? NULL :
 					 &g_stick[g_stick_n % STICK_HIST];
 
 		if (e) {

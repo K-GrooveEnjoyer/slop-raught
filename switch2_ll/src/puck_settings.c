@@ -523,6 +523,7 @@ static const struct cfg_field CFG_FIELDS[] = {
 	{ "stick.snap_ms",    &g_tune.snap_ms,         1, 0, 100 },
 	{ "stick.snap_pct",   &g_tune.snap_pct,        1, 10, 100 },
 	{ "stick.snap_thumb_ms", &g_tune.snap_thumb_ms, 1, 0, 100 },
+	{ "stick.record",     &g_tune.record,          1, 0, 1 },
 	{ "debug.log",        &switch2_store_debug,    1, 0, 1 },
 	{ "rumble.enabled",   &g_cfg.rumble_enabled,   1, 0, 1 },
 	{ "rumble.strength",  &g_cfg.rumble_scale_pct, 1, 0, 255 },
