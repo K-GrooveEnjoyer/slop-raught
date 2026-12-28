@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
 """Pair-Raught input spy: serial frames in, OBS browser-source overlay out.
 
 The puck sends a copy of the inputs it gives the console out of its TX pin
@@ -34,7 +35,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.15"
+VERSION = "1.16"
 FRAME_LEN = 23
 BAUD = 115200
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
 """Checks the PC side against the firmware's frame format, without hardware.
 
     python selftest.py [path/to/puck_spy.c]

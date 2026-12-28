@@ -412,7 +412,7 @@ latency timer to 1 ms (Device Manager, the adapter's COM port, Port Settings, Ad
 16 ms the driver passes the puck's updates on in bursts, which shows as jerky sticks.
 
 `python tools/input-spy/selftest.py` checks the PC side against the firmware's frame format without
-hardware. The format is in `switch2_ll/src/puck_spy.h`.
+hardware. The format is in `switch2_ll/src/puck_spy.h`. Credits are in `tools/input-spy/CREDITS.md`.
 
 </details>
 
