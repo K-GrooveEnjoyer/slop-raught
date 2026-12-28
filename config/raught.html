@@ -682,8 +682,8 @@
         direction it was pushed: up is that way, down is past the middle the other way.
         Grey is raw, blue is what the console got, the band is the deadzone.</p>
       <p class="hint stk-key">Release log: how far past the middle the stick bounced and
-        when, then how much of that the console got. "Thumb sensed" means the touch sensor
-        still felt a thumb during the bounce, so the snap-back filter let it through.</p>
+        when, then how much of that the console got. "Thumb off" is how long the
+        touch sensor took to notice the thumb had left; keep the thumb hold above it.</p>
       <pre id="stk-log" class="log hide"></pre>
     </section>
 
@@ -706,9 +706,9 @@
     <section data-tab="controls">
       <h2>Stick snap-back</h2>
       <p class="why">Holds the bounce at the middle only right after a release, so the area
-        around the middle stays usable the rest of the time. A real move still goes straight
-        through: with a thumb on the stick, when readings keep heading out, or past the
-        pass-through travel.</p>
+        around the middle stays usable the rest of the time. Pushing back the other way
+        goes through at once past the pass-through travel, and otherwise after the thumb
+        hold.</p>
       <div class="row">
         <label>Window<div class="hint">How long after a release a bounce is held, in ms.
           0 is off. 30 to 50 suits most sticks</div></label>
@@ -720,9 +720,10 @@
         <div class="ctl" data-slider="stick.snap_pct"></div>
       </div>
       <div class="row">
-        <label>Thumb sensor<div class="hint">Never filter while the stick's touch sensor
-          feels a thumb. Turn off only if the viewer shows bounces with touch still on</div></label>
-        <div class="ctl"><input type="checkbox" data-key="stick.snap_touch"></div>
+        <label>Thumb hold<div class="hint">The most to hold while the stick still feels a
+          thumb, in ms. The sensor is slow to notice a thumb leaving, so at 0 most bounces
+          get through. Lower it if small, quick moves the other way feel late</div></label>
+        <div class="ctl" data-slider="stick.snap_thumb_ms"></div>
       </div>
     </section>
 
@@ -2547,7 +2548,7 @@
           if (far > r.over) { r.over = far; r.overMs = e.ms - r.ms; }
           const ofar = -(ox * r.px + oy * r.py);
           r.leak = Math.max(r.leak, ofar);
-          if (e.touch & (1 << k)) { r.touchSeen = true; }
+          if (!(e.touch & (1 << k)) && r.off === null) { r.off = e.ms - r.ms; }
           continue;
         }
       }
@@ -2559,7 +2560,7 @@
         if (m < STK_MID || dot < 0) {
           if (e.ms - o.ms <= STK_REL_MS) {
             stkRel[k] = { stick: k, ms: e.ms, px: o.px, py: o.py, over: Math.max(0, -dot),
-                          overMs: 0, leak: 0, touchSeen: !!(e.touch & (1 << k)) };
+                          overMs: 0, leak: 0, off: e.touch & (1 << k) ? null : 0 };
             stkLast = k;
           }
           stkOutAt[k] = null;
@@ -2574,7 +2575,7 @@
       (r.stick ? 'R' : 'L') + '  bounce ' + pct(r.over) +
       (r.over > 0.02 ? ' at ' + String(r.overMs).padStart(2) + ' ms' : '         ') +
       '  console got ' + pct(r.leak) +
-      (r.touchSeen ? '  thumb sensed' : ''));
+      '  thumb off ' + (r.off === null ? 'later' : r.off + ' ms'));
     const tip = [0, 1].map(k => {
       const rs = stkLog.filter(r => r.stick === k);
       const w = Math.max(0, ...rs.map(r => r.over)), leak = Math.max(0, ...rs.map(r => r.leak));

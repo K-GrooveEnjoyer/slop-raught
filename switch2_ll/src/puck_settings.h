@@ -227,18 +227,20 @@ extern struct puck_fw g_fw;
  * out springs through the middle to the other side for a few milliseconds,
  * and a game reads that as a press the other way. For snap_ms after such a
  * release, readings on the far side are held at the middle. A real move gets
- * through by any one of: a thumb on the stick's touch sensor (snap_touch),
- * readings that keep heading out, or travel past snap_pct. See snap_filter().
+ * through past snap_pct, or once a thumb has been felt on the stick for
+ * snap_thumb_ms of it. See snap_filter().
  *
  * Version 2 kept version 1's two bytes where they were and added the rest.
+ * Version 3 made snap_touch, a switch, into snap_thumb_ms.
  */
-#define PUCK_TUNE_VERSION 2
+#define PUCK_TUNE_VERSION 3
+#define PUCK_SNAP_THUMB_MS 40
 
 struct puck_tune {
 	uint8_t version;
 	uint8_t snap_ms;	/* 0 = off */
 	uint8_t snap_pct;	/* far-side travel that counts as meant */
-	uint8_t snap_touch;	/* 1 = never while a thumb is on the stick */
+	uint8_t snap_thumb_ms;	/* the most to hold with a thumb still felt */
 	uint8_t dz_l;		/* left stick deadzone, % */
 	uint8_t dz_r;		/* right stick deadzone, % */
 	uint8_t reserved[2];

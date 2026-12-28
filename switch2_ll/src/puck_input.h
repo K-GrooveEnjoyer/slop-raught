@@ -111,9 +111,9 @@ void puck_input_capture_start(void);
 void puck_input_capture_dump(void);
 
 /* Snap-back filter counts since boot: far-side readings held at the middle,
- * windows a thumb on the stick ended, and bounces let through for growing.
+ * and holds a thumb on the stick ended.
  */
-void puck_input_snap_stats(uint32_t *held, uint32_t *thumb, uint32_t *grew);
+void puck_input_snap_stats(uint32_t *held, uint32_t *thumb);
 
 /* The stick viewer's feed, every sample since the last call: $sticks */
 void puck_input_sticks_dump(void);

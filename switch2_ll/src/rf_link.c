@@ -1319,18 +1319,18 @@ void rf_link_task(void)
 
 	if (now - last_report >= 2000) {
 		static uint32_t last_polls, last_fresh;
-		uint32_t sh, sth, sg;
+		uint32_t sh, sth;
 		uint32_t dt = last_report ? now - last_report : 2000u;
 
 		last_report = now;
-		puck_input_snap_stats(&sh, &sth, &sg);
+		puck_input_snap_stats(&sh, &sth);
 		printk("rf: %u polls, %u replies, %u crc-bad | %s loop, "
-		       "%u polls/s, %u new reports/s | snap: %u held, %u thumb, %u grew |",
+		       "%u polls/s, %u new reports/s | snap: %u held, %u thumb |",
 		       (unsigned)g_polls, (unsigned)g_replies,
 		       (unsigned)g_crc_bad, rf_link_fast() ? "4 ms" : "10 ms",
 		       (unsigned)((g_polls - last_polls) * 1000u / dt),
 		       (unsigned)((g_fresh[0] - last_fresh) * 1000u / dt),
-		       (unsigned)sh, (unsigned)sth, (unsigned)sg);
+		       (unsigned)sh, (unsigned)sth);
 		last_polls = g_polls;
 		last_fresh = g_fresh[0];
 		for (int s = 0; s < PUCK_HID_SLOTS; s++) {

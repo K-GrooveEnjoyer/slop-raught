@@ -37,7 +37,7 @@ static void puck_tune_defaults(struct puck_tune *t)
 	memset(t, 0, sizeof(*t));
 	t->version = PUCK_TUNE_VERSION;
 	t->snap_pct = 50;
-	t->snap_touch = 1;
+	t->snap_thumb_ms = PUCK_SNAP_THUMB_MS;
 }
 
 /* 2.2.0 is the lowest Pro Controller 2 version a console took without
@@ -205,8 +205,10 @@ void puck_settings_init(void)
 	if (!switch2_store_load_tune(&g_tune, sizeof(g_tune)) ||
 	    g_tune.version < 1 || g_tune.version > PUCK_TUNE_VERSION) {
 		puck_tune_defaults(&g_tune);
-	} else if (g_tune.version < 2) {
-		g_tune.snap_touch = 1;	/* the rest of 2's bytes were zero */
+	} else if (g_tune.version < 3) {
+		/* 2 had a switch here, 1 nothing yet. Off meant ignore it. */
+		g_tune.snap_thumb_ms = g_tune.version == 2 && !g_tune.snap_thumb_ms ?
+				       100 : PUCK_SNAP_THUMB_MS;
 		g_tune.version = PUCK_TUNE_VERSION;
 	}
 	fw_kept = switch2_store_load_fw(&g_fw, sizeof(g_fw)) &&
@@ -516,7 +518,7 @@ static const struct cfg_field CFG_FIELDS[] = {
 	{ "stick.deadzone.right", &g_tune.dz_r,    1, 0, 40 },
 	{ "stick.snap_ms",    &g_tune.snap_ms,         1, 0, 100 },
 	{ "stick.snap_pct",   &g_tune.snap_pct,        1, 10, 100 },
-	{ "stick.snap_touch", &g_tune.snap_touch,      1, 0, 1 },
+	{ "stick.snap_thumb_ms", &g_tune.snap_thumb_ms, 1, 0, 100 },
 	{ "debug.log",        &switch2_store_debug,    1, 0, 1 },
 	{ "rumble.enabled",   &g_cfg.rumble_enabled,   1, 0, 1 },
 	{ "rumble.strength",  &g_cfg.rumble_scale_pct, 1, 0, 255 },

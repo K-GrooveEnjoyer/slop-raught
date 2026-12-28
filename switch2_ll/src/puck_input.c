@@ -299,36 +299,36 @@ int puck_input_imu_since(int slot, uint32_t *seq, struct puck_imu *out,
  *
  * NOT EATING REAL MOVES. Any one of these lets a far-side reading through:
  *
- *   touch   the stick's touch sensor says a thumb is on it (snap_touch). A
- *           stick only springs back once the thumb is off it, so moving it
- *           left and right by hand is never filtered at all.
- *   growth  two far-side readings in a row, each further out than the last.
- *           A bounce peaks once and falls back; a thumb keeps going.
- *   travel  past snap_pct, which a bounce does not reach.
+ *   travel  past snap_pct, which a bounce does not reach
+ *   thumb   the touch sensor has felt a thumb for snap_thumb_ms since the
+ *           release. Not at once: the sensor lags the thumb leaving, and on a
+ *           real controller still read "on" through most bounces. A thumb
+ *           that left and came back is one, though, and ends the hold there.
+ *   time    snap_ms, thumb or not
+ *
+ * There was a rule for readings that kept growing, too. At 4 ms a report a
+ * bounce grows for several in a row on its way to its peak, so it let them out.
  */
 #define SNAP_OUT	(32767 * 40 / 100)
 #define SNAP_MID	(32767 * 15 / 100)
 #define SNAP_RELEASE_MS	40
-#define SNAP_GROW_RUN	2
 
 struct snap_stick {
 	int16_t px, py;		/* last position past OUT */
 	uint32_t t_out;		/* when it was last there */
-	uint32_t until;		/* the window's end, while armed */
-	int64_t far_m;		/* last far-side reading's size, squared */
-	uint8_t rising;		/* far-side readings in a row that grew */
+	uint32_t t_arm;		/* when the hold began, while armed */
+	bool lifted;		/* the thumb has been off since then */
 	bool out_seen;
 	bool armed;
 };
 
 static struct snap_stick g_snap[PUCK_HID_SLOTS][2];
-static uint32_t g_snap_held, g_snap_thumb, g_snap_grew;
+static uint32_t g_snap_held, g_snap_thumb;
 
-void puck_input_snap_stats(uint32_t *held, uint32_t *thumb, uint32_t *grew)
+void puck_input_snap_stats(uint32_t *held, uint32_t *thumb)
 {
 	*held = g_snap_held;
 	*thumb = g_snap_thumb;
-	*grew = g_snap_grew;
 }
 
 static inline int64_t mag2(int32_t x, int32_t y)
@@ -351,13 +351,16 @@ static void snap_filter(struct snap_stick *st, int16_t *x, int16_t *y,
 	}
 	thr = (int64_t)32767 * g_tune.snap_pct / 100;
 	thr *= thr;
-	touched = touched && g_tune.snap_touch;
 
-	if (st->armed && (int32_t)(now - st->until) >= 0) {
+	if (st->armed && now - st->t_arm >= g_tune.snap_ms) {
 		st->armed = false;
 	}
-	if (st->armed && touched) {
-		st->armed = false;	/* a thumb is back on it */
+	if (st->armed && !touched) {
+		st->lifted = true;
+	}
+	if (st->armed && touched &&
+	    (st->lifted || now - st->t_arm >= g_tune.snap_thumb_ms)) {
+		st->armed = false;
 		g_snap_thumb++;
 	}
 
@@ -368,19 +371,9 @@ static void snap_filter(struct snap_stick *st, int16_t *x, int16_t *y,
 			st->armed = false;	/* pushed back out the same way */
 		} else if (dot <= 0 && m >= thr) {
 			st->armed = false;	/* a real flick the other way */
-		} else if (dot < 0 && m > st->far_m && m > SNAP_SMALL &&
-			   ++st->rising >= SNAP_GROW_RUN) {
-			st->armed = false;	/* still heading out: a thumb */
-			g_snap_grew++;
 		} else {
-			if (dot < 0) {
-				if (m <= st->far_m) {
-					st->rising = 0;
-				}
-				st->far_m = m;
-				if (m > SNAP_SMALL) {
-					g_snap_held++;
-				}
+			if (dot < 0 && m > SNAP_SMALL) {
+				g_snap_held++;
 			}
 			*x = 0;
 			*y = 0;
@@ -388,7 +381,12 @@ static void snap_filter(struct snap_stick *st, int16_t *x, int16_t *y,
 		}
 	}
 
-	if (m > (int64_t)SNAP_OUT * SNAP_OUT) {
+	/* A big bounce caught at its peak, straight from out on the other side,
+	 * is past OUT itself. It is still the bounce, not a new push.
+	 */
+	if (m > (int64_t)SNAP_OUT * SNAP_OUT &&
+	    !(st->out_seen && m < thr && now - st->t_out <= SNAP_RELEASE_MS &&
+	      (int64_t)*x * st->px + (int64_t)*y * st->py < 0)) {
 		st->px = *x;
 		st->py = *y;
 		st->t_out = now;
@@ -403,12 +401,11 @@ static void snap_filter(struct snap_stick *st, int16_t *x, int16_t *y,
 
 		if (m < (int64_t)SNAP_MID * SNAP_MID || dot < 0) {
 			st->out_seen = false;
-			if (now - st->t_out <= SNAP_RELEASE_MS && !touched &&
+			if (now - st->t_out <= SNAP_RELEASE_MS &&
 			    (dot >= 0 || m < thr)) {
 				st->armed = true;
-				st->until = now + g_tune.snap_ms;
-				st->far_m = dot < 0 ? m : 0;
-				st->rising = 0;
+				st->t_arm = now;
+				st->lifted = !touched;
 				if (dot < 0 && m > SNAP_SMALL) {
 					g_snap_held++;
 				}
@@ -442,7 +439,7 @@ void puck_input_sticks_dump(void)
 	uint32_t have = g_stick_n;
 	uint32_t from = have - g_stick_read > STICK_HIST ? have - STICK_HIST :
 			g_stick_read;
-	uint32_t h, t, g;
+	uint32_t h, t;
 
 	for (uint32_t i = from; i != have; i++) {
 		const struct stick_sample *e = &g_stick[i % STICK_HIST];
@@ -452,8 +449,8 @@ void puck_input_sticks_dump(void)
 		       e->out[0], e->out[1], e->out[2], e->out[3], e->touch);
 	}
 	g_stick_read = have;
-	puck_input_snap_stats(&h, &t, &g);
-	printk("held=%u\nthumb=%u\ngrew=%u\n", h, t, g);
+	puck_input_snap_stats(&h, &t);
+	printk("held=%u\nthumb=%u\n", h, t);
 }
 
 /*
