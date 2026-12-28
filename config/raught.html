@@ -718,18 +718,18 @@
     <section data-tab="controls">
       <h2>Stick snap-back</h2>
       <p class="why">Holds the bounce at the middle only right after a release, so the area
-        around the middle stays usable the rest of the time. Pushing back the other way
-        goes through at once past the pass-through travel, and otherwise after the thumb
-        hold.</p>
+        around the middle stays usable the rest of the time. Pushing all the way out
+        goes through at once, a smaller move after 20 ms, and anything else after the
+        thumb hold.</p>
       <div class="row">
         <label>Window<div class="hint">How long after a release a bounce is held, in ms.
           0 is off. 30 to 50 suits most sticks</div></label>
         <div class="ctl" data-slider="stick.snap_ms"></div>
       </div>
       <div class="row">
-        <label>Pass-through<div class="hint">Travel the other way, in %, that always counts
-          as a real move. Keep it 20 or more above the worst bounce in the viewer, which
-          sees the stick too seldom to catch the peak</div></label>
+        <label>Real move<div class="hint">Travel, in %, that counts as a real move once it
+          has been held for 20 ms. Pushing all the way out always goes straight through.
+          Bounces are over sooner than that, whatever their size</div></label>
         <div class="ctl" data-slider="stick.snap_pct"></div>
       </div>
       <div class="row">
@@ -1018,11 +1018,13 @@
     const L = ['played ' + r.s + ' s, ' + r.releases + ' releases, ' + r.count +
                ' wrong-way inputs reached the console', r.set];
     r.note.forEach(n => {
-      const [kind, st, peak, ms, ...v] = n.split(' ');
+      const [kind, st, peak, ms, dx, dy, ...v] = n.split(' ');
+      const way = [+dy > 38 ? 'up' : +dy < -38 ? 'down' : '',
+                   +dx > 38 ? 'right' : +dx < -38 ? 'left' : ''].filter(Boolean).join('-');
       const p = v.map(x => x.split(':').map(Number));
       const row = (name, f) => name.padEnd(13) + p.map(x => String(f(x)).padStart(4)).join('');
       L.push('', (kind === 'W' ? 'WRONG WAY, ' : 'last releases, ') +
-             (st === 'R' ? 'right' : 'left') +
+             (st === 'R' ? 'right' : 'left') + ' stick pushed ' + way +
              (kind === 'W' ? ', ' + peak + '% for ' + ms + ' ms' : ''),
              row('ms', x => x[0]), row('stick', x => x[1]), row('  sideways', x => x[2]),
              row('console', x => x[3]), row('  sideways', x => x[4]),

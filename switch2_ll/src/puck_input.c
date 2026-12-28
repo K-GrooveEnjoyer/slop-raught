@@ -302,7 +302,10 @@ int puck_input_imu_since(int slot, uint32_t *seq, struct puck_imu *out,
  *
  * NOT EATING REAL MOVES. Any one of these lets a far-side reading through:
  *
- *   travel  past snap_pct, which a bounce does not reach
+ *   full    all the way out. A bounce recorded in play reaches 73 to 79%.
+ *   held    past snap_pct, and on that side for SNAP_MEANT_MS. The same
+ *           bounces were back through the middle in 12 to 16 ms, whatever
+ *           their size, so time tells them from a thumb where travel cannot.
  *   thumb   the touch sensor has felt a thumb for snap_thumb_ms since the
  *           release. Not at once: the sensor lags the thumb leaving, and on a
  *           real controller still read "on" through most bounces. A thumb
@@ -317,6 +320,8 @@ int puck_input_imu_since(int slot, uint32_t *seq, struct puck_imu *out,
 #define SNAP_MID	(32767 * 15 / 100)
 #define SNAP_RELEASE_MS	40
 #define SNAP_BACK_MS	16
+#define SNAP_MEANT_MS	20
+#define SNAP_FULL	(32767 * 95 / 100)
 #define SNAP_LOST_MS	200	/* a radio dropout this long is still one release */
 
 struct snap_stick {
@@ -325,6 +330,8 @@ struct snap_stick {
 	uint32_t t_arm;		/* when the hold began, while armed */
 	uint32_t t_off;		/* the thumb was last off, once lifted */
 	bool lifted;		/* the thumb has been off since then */
+	uint32_t t_side;	/* since when it has been on this side */
+	uint8_t side;		/* 0 the middle, 1 the push's, 2 any other */
 	bool was_out;		/* the reading before this one was pushed out */
 	bool out_seen;
 	bool armed;
@@ -377,18 +384,25 @@ static void snap_filter(struct snap_stick *st, int16_t *x, int16_t *y,
 
 	if (st->armed) {
 		int64_t dot = (int64_t)*x * st->px + (int64_t)*y * st->py;
+		uint8_t side = 2;
 
-		/* Back out within 45 degrees of the push. Any wider can be a
-		 * bounce that went sideways, which turns a character too.
-		 */
-		if (dot > 0 && m > (int64_t)SNAP_OUT * SNAP_OUT &&
-		    (float)dot * (float)dot >
-		    0.5f * (float)m * (float)mag2(st->px, st->py)) {
-			st->armed = false;	/* pushed back out the same way */
-		} else if (m >= thr) {
-			st->armed = false;	/* a real flick elsewhere */
+		if (m <= SNAP_SMALL) {
+			side = 0;
+		} else if (dot > 0 && (float)dot * (float)dot >
+			   0.5f * (float)m * (float)mag2(st->px, st->py)) {
+			side = 1;	/* within 45 degrees of the push */
+		}
+		if (side != st->side) {
+			st->side = side;
+			st->t_side = now;
+		}
+
+		/* The swing back to the push's own side is held the same way */
+		if (m >= (int64_t)SNAP_FULL * SNAP_FULL ||
+		    (side && m >= thr && now - st->t_side >= SNAP_MEANT_MS)) {
+			st->armed = false;	/* a real move */
 		} else {
-			if (dot < 0 && m > SNAP_SMALL) {
+			if (side == 2) {
 				g_snap_held++;
 			}
 			*x = 0;
@@ -397,16 +411,13 @@ static void snap_filter(struct snap_stick *st, int16_t *x, int16_t *y,
 		}
 	}
 
-	/* A big bounce caught at its peak, straight from out on the other side,
-	 * is past OUT itself. It is still the bounce, not a new push.
-	 */
 	/* With no reading in between, a late one is the radio having dropped
 	 * out, and what it shows first can be the bounce.
 	 */
 	quick = now - st->t_out <= (st->was_out ? SNAP_LOST_MS : SNAP_RELEASE_MS);
 	st->was_out = false;
 	if (m > (int64_t)SNAP_OUT * SNAP_OUT &&
-	    !(st->out_seen && m < thr && quick &&
+	    !(st->out_seen && m < (int64_t)SNAP_FULL * SNAP_FULL && quick &&
 	      (int64_t)*x * st->px + (int64_t)*y * st->py < 0)) {
 		st->px = *x;
 		st->py = *y;
@@ -424,9 +435,11 @@ static void snap_filter(struct snap_stick *st, int16_t *x, int16_t *y,
 		if (m < (int64_t)SNAP_MID * SNAP_MID || dot < 0) {
 			st->out_seen = false;
 			if (quick &&
-			    (dot >= 0 || m < thr)) {
+			    (dot >= 0 || m < (int64_t)SNAP_FULL * SNAP_FULL)) {
 				st->armed = true;
 				st->t_arm = now;
+				st->side = dot < 0 && m > SNAP_SMALL ? 2 : 0;
+				st->t_side = now;
 				st->lifted = !touched;
 				st->t_off = now;
 				if (dot < 0 && m > SNAP_SMALL) {
@@ -539,7 +552,7 @@ static void deadzone(int16_t *x, int16_t *y, uint8_t pct)
  * the console was sent nothing wrong. Saved when the controller turns off or
  * changes type, but never from dongle mode or a boot too short to be play.
  */
-#define REV_VERSION	2
+#define REV_VERSION	3
 #define REV_EVENTS	5
 #define REV_RELEASES	3
 #define REV_SAMPLES	28
@@ -552,6 +565,7 @@ static void deadzone(int16_t *x, int16_t *y, uint8_t pct)
 
 struct rev_event {
 	uint8_t stick, peak;		/* 0 left; % */
+	int8_t dx, dy;			/* the push, % right and up */
 	uint16_t ms;			/* how long it went the other way */
 	uint8_t dt[REV_SAMPLES];	/* ms since the sample before */
 	int8_t raw[2][REV_SAMPLES];	/* % along the push, and across it */
@@ -584,6 +598,8 @@ static void rev_store(struct rev_event *e, int k, float px, float py,
 	e->stick = (uint8_t)k;
 	e->peak = (uint8_t)MIN(peak * 100.0f, 255.0f);
 	e->ms = (uint16_t)ms;
+	e->dx = (int8_t)(px * 100.0f);
+	e->dy = (int8_t)(py * 100.0f);
 	for (uint32_t i = first; i != g_stick_n; i++) {
 		const struct stick_sample *p = &g_stick[i % STICK_HIST];
 		uint32_t j = i - first;
@@ -685,7 +701,8 @@ void puck_input_rev_save(void)
 
 static void rev_print(const struct rev_event *e, char kind)
 {
-	printk("note=%c %c %u %u", kind, e->stick ? 'R' : 'L', e->peak, e->ms);
+	printk("note=%c %c %u %u %d %d", kind, e->stick ? 'R' : 'L', e->peak,
+	       e->ms, e->dx, e->dy);
 	for (int j = 0; j < REV_SAMPLES; j++) {
 		printk(" %u:%d:%d:%d:%d:%u", e->dt[j], e->raw[0][j], e->raw[1][j],
 		       e->out[0][j], e->out[1][j], e->touch[j]);
@@ -705,7 +722,7 @@ void puck_input_rev_dump(void)
 	}
 	printk("s=%u\nreleases=%u\ncount=%u\n", g_rev.s, g_rev.releases,
 	       g_rev.count);
-	printk("set=window %u, pass-through %u, thumb hold %u, deadzone %u/%u, low latency %s\n",
+	printk("set=window %u, real move %u, thumb hold %u, deadzone %u/%u, low latency %s\n",
 	       g_rev.snap_ms, g_rev.snap_pct, g_rev.snap_thumb_ms, g_rev.dz_l,
 	       g_rev.dz_r, g_rev.low_latency ? "on" : "off");
 	for (uint32_t i = g_rev.count - MIN(g_rev.count, REV_EVENTS);

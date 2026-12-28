@@ -36,7 +36,7 @@ static void puck_tune_defaults(struct puck_tune *t)
 {
 	memset(t, 0, sizeof(*t));
 	t->version = PUCK_TUNE_VERSION;
-	t->snap_pct = 50;
+	t->snap_pct = PUCK_SNAP_PCT;
 	t->snap_thumb_ms = PUCK_SNAP_THUMB_MS;
 }
 
@@ -205,10 +205,14 @@ void puck_settings_init(void)
 	if (!switch2_store_load_tune(&g_tune, sizeof(g_tune)) ||
 	    g_tune.version < 1 || g_tune.version > PUCK_TUNE_VERSION) {
 		puck_tune_defaults(&g_tune);
-	} else if (g_tune.version < 3) {
-		/* 2 had a switch here, 1 nothing yet. Off meant ignore it. */
-		g_tune.snap_thumb_ms = g_tune.version == 2 && !g_tune.snap_thumb_ms ?
-				       100 : PUCK_SNAP_THUMB_MS;
+	} else if (g_tune.version < PUCK_TUNE_VERSION) {
+		if (g_tune.version < 3) {
+			/* 2 had a switch here, 1 nothing. Off meant ignore it. */
+			g_tune.snap_thumb_ms =
+				g_tune.version == 2 && !g_tune.snap_thumb_ms ?
+				100 : PUCK_SNAP_THUMB_MS;
+		}
+		g_tune.snap_pct = PUCK_SNAP_PCT;
 		g_tune.version = PUCK_TUNE_VERSION;
 	}
 	fw_kept = switch2_store_load_fw(&g_fw, sizeof(g_fw)) &&
