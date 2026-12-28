@@ -397,8 +397,10 @@
         </div>
       </div>
       <p class="why">What the paddles and QAM press. As a Pro Controller 2, the upper
-        paddles are GL and GR instead. C works as a Pro Controller 2 or a Joy-Con pair,
-        and does nothing as a Switch 1 Pro. Steam + View always presses C.</p>
+        paddles are GL and GR instead. Pick GL or GR for a lower paddle to have it press
+        the same grip button; in the other controller types those two do nothing. C works
+        as a Pro Controller 2 or a Joy-Con pair, and does nothing as a Switch 1 Pro.
+        Steam + View always presses C.</p>
       <div class="row">
         <label>Back paddle L4<div class="hint">Upper left</div></label>
         <div class="ctl"><select data-key="map.l4" data-targets></select></div>
@@ -612,9 +614,57 @@
     <section data-tab="controls">
       <h2>Trackpads</h2>
       <div class="row">
-        <label>Trackpads as sticks<div class="hint">Pro Controller 2. A touched pad
-          moves its side's stick to where your thumb is.</div></label>
-        <div class="ctl"><input type="checkbox" data-key="pad.sticks"></div>
+        <label>Left trackpad as left stick<div class="hint">Pro Controller 2. While
+          touched, the pad moves the left stick to where your thumb is.</div></label>
+        <div class="ctl"><input type="checkbox" data-key="pad.stick.left"></div>
+      </div>
+      <div class="row">
+        <label>Right trackpad as right stick<div class="hint">Pro Controller 2. The
+          same for the right pad and stick. With a box clear, that pad does nothing.</div></label>
+        <div class="ctl"><input type="checkbox" data-key="pad.stick.right"></div>
+      </div>
+    </section>
+
+    <section data-tab="puck">
+      <h2>Input spy</h2>
+      <p class="why">Mapped input state sent as UART frames on pin 006 (TX only,
+        115200 8N1).</p>
+      <div class="row">
+        <label>Disable<div class="hint">No frames built or sent. Applies
+          immediately.</div></label>
+        <div class="ctl"><input type="checkbox" data-key="spy.off"></div>
+      </div>
+    </section>
+
+    <section data-tab="puck">
+      <h2>Latency</h2>
+      <p class="why">RF poll and USB service loop period. Pro Controller and Pro
+        Controller 2 only; dongle mode always runs 10 ms.</p>
+      <div class="row">
+        <label>Low latency<div class="hint">4 ms fixed-deadline loop instead of
+          10 ms plus poll time. Pro Controller reports go to 125 Hz from 100 Hz;
+          Pro Controller 2 gets fresh input up to 250 Hz. Applies
+          immediately.</div></label>
+        <div class="ctl"><input type="checkbox" data-key="latency.low"></div>
+      </div>
+    </section>
+
+    <section data-tab="controls">
+      <h2>Stick snap-back</h2>
+      <p class="why">When a stick is let go, its spring can carry it past the middle for a
+        few milliseconds, and games read that as a press the other way. This holds
+        that bounce at the middle. Both sticks, every controller type, and the input
+        spy shows the filtered sticks.</p>
+      <div class="row">
+        <label>Window<div class="hint">How long after a release a bounce is held, in ms.
+          0 is off. 30 to 50 suits most sticks</div></label>
+        <div class="ctl" data-slider="stick.snap_ms"></div>
+      </div>
+      <div class="row">
+        <label>Pass-through<div class="hint">Travel the other way, in %, that counts as a
+          real flick and goes straight through. Lower lets flicks through sooner;
+          raise it if a big bounce still gets past</div></label>
+        <div class="ctl" data-slider="stick.snap_pct"></div>
       </div>
     </section>
 

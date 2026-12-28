@@ -86,6 +86,9 @@ void rf_link_note_counts(void);
  */
 void rf_link_dump(void);
 
+/* True while the low-latency loop is in effect, see CFG_LOW_LATENCY. */
+bool rf_link_fast(void);
+
 #endif /* RF_LINK_H */
 
 /*

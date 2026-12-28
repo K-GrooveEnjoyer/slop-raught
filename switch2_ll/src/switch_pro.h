@@ -43,6 +43,15 @@
 /* Past the Switch 1 report's three bytes, so only Switch 2 types send it */
 #define JC_BTN_C       (1u << 24)
 
+/*
+ * Above the report's 24 bits and C: targets a paddle or QAM can be given so that it
+ * presses a Pro Controller 2's grip buttons, alongside L4 and R4. They never
+ * reach a report. pro_buttons() turns them into the gl / gr flags and strips
+ * them, so in every other controller type a paddle mapped to one does nothing.
+ */
+#define JC_BTN_GL      (1u << 25)
+#define JC_BTN_GR      (1u << 26)
+
 /* Map decoded Steam Controller input to the Pro Controller's button word. */
 uint32_t switch_pro_buttons(const struct puck_input *in);
 

@@ -110,6 +110,9 @@ void puck_input_meter_log(void);
 void puck_input_capture_start(void);
 void puck_input_capture_dump(void);
 
+/* Readings the snap-back filter has held at the middle since boot */
+uint32_t puck_input_snap_held(void);
+
 /* Read a slot's current state. Returns false if nothing has been decoded. */
 bool puck_input_get(int slot, struct puck_input *out);
 

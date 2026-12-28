@@ -290,6 +290,65 @@ afterwards. The controller goes quiet meanwhile.
 pairing mode, then open Change Grip/Order. The console has to be in Bluetooth range of the PC.
 
 <details>
+<summary><b>Input overlay for OBS (input spy)</b></summary>
+
+The puck can send a copy of the inputs it gives the console to a PC, for an input display on a stream
+or a log of presses. Its USB port belongs to the console and its radio to the controller, so the copy
+goes out of a spare pin as serial data, into any USB-serial adapter (CP2102, CH340, FT232).
+
+**This has been built and its PC side tested against simulated frames. It has not yet been run on a
+board.**
+
+Wiring, two wires:
+
+    puck pin 006 (TX / D1)  ->  adapter RX
+    puck GND                ->  adapter GND
+
+Leave the adapter's TX and its 3.3 V / 5 V pin unconnected. The puck only transmits, 115200 8N1.
+
+On the PC, with Python 3.8 or later. On Windows, double-click `tools/input-spy/start_overlay.bat`,
+which installs pyserial if it is missing and finds the adapter itself. Anywhere else:
+
+    pip install pyserial
+    python tools/input-spy/spy_server.py
+
+With more than one adapter plugged in, `--list` shows them and `--port COM5` picks one. `--log
+inputs.csv` appends every press and release to a CSV with a timestamp. `--demo` runs the overlay on
+made-up inputs with nothing connected, to lay out a scene.
+
+Then add a Browser source in OBS. Its background is already transparent, so there is nothing to key:
+
+    http://127.0.0.1:8777/                outlines only, 640 x 300
+    http://127.0.0.1:8777/pad             controller-shaped, 560 x 330
+    http://127.0.0.1:8777/skin/<folder>   an image skin from tools/input-spy/skins/
+
+Colours and which buttons appear are set in the URL, for example `?abxy=1&hide=gl,gr,capture`;
+the options are listed at the top of `overlay.html` and `pad.html`.
+
+Image skins are a folder with a `skin.xml` and PNGs, in the format NintendoSpy, RetroSpy and EmSpy
+use, so their skins and editors work. `skins/outline` is the built-in overlay as images, to copy and
+repaint, and `skins/ticker` is two sticks beside a strip where each press appears, drifts right, slows,
+blends into the ones ahead and fades as it leaves; its speed and width are set in the URL or the skin. `tools/input-spy/skins/README.txt` has the details.
+
+What is shown is what the console is told: the mapped buttons, with paddle targets, the face-button
+setting and the chords applied, not the Steam Controller's raw buttons. Motion and the Joy-Con mouse
+are not sent. Console key `s` on the puck's serial console reports whether the spy's UART came up and
+how many frames have gone out.
+
+To compare with and without it, tick "Turn the input spy off" in `RAUGHT.HTM`: the puck then builds
+and sends nothing, with no reflash.
+
+For smooth motion: OBS draws a Browser source at the rate set in its properties, so for 60 fps tick
+"Use custom frame rate" and set 60 (or run OBS itself at 60). With an FTDI adapter on Windows, set its
+latency timer to 1 ms (Device Manager, the adapter's COM port, Port Settings, Advanced): at the default
+16 ms the driver passes the puck's updates on in bursts, which shows as jerky sticks.
+
+`python tools/input-spy/selftest.py` checks the PC side against the firmware's frame format without
+hardware. The format is in `switch2_ll/src/puck_spy.h`.
+
+</details>
+
+<details>
 <summary><b>Configuring</b></summary>
 
 Open `RAUGHT.HTM` from the puck's own drive in Chrome, Edge or Firefox 151 or later. It talks back over

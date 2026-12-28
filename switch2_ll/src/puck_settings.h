@@ -41,8 +41,11 @@
  *   16      gyro_gain in the bytes 14 left unused
  *   17      pad_sticks in the padding byte at the end
  *   18      gyro_gain in tenths over a 1.25 base, the old defaults moved
+ *   19      pad_sticks a bit per side; a stored 1 (both) becomes 3. A record
+ *           at 18 is taken to be the input-spy build's, whose 18 was this
+ *           change, so its gyro gains still get the move to tenths.
  */
-#define PUCK_SETTINGS_VERSION 18
+#define PUCK_SETTINGS_VERSION 19
 
 struct puck_settings {
 	uint8_t version;
@@ -142,10 +145,29 @@ struct puck_settings {
 	 * --- version 17 (the record's padding byte, so its size holds) -----
 	 *
 	 * As the Pro Controller 2, a touched trackpad moves its side's stick
-	 * to where the thumb is. 0 by default.
+	 * to where the thumb is. From 18 a bit for each side, PAD_STICK_LEFT
+	 * and PAD_STICK_RIGHT, so one pad can stand in for its stick while
+	 * the other stays inert. 0 by default.
+	 *
+	 * The byte's top bit is a switch of its own, CFG_SPY_OFF: set, the
+	 * input spy (puck_spy.c) sends nothing. It lives here because the
+	 * record has to keep its size; clear, as in every older record, the
+	 * spy runs.
+	 *
+	 * CFG_LOW_LATENCY, the next bit down: set, the RF thread polls the
+	 * controller and services USB every RF_FAST_PERIOD_MS on a fixed
+	 * deadline instead of sleeping 10 ms after each pass. Only in the
+	 * Pro Controller and Pro Controller 2 types; dongle mode, where the
+	 * config page and console live, keeps the 10 ms loop. Clear in every
+	 * older record.
 	 */
 	uint8_t pad_sticks;
 };
+
+#define PAD_STICK_LEFT	0x01
+#define PAD_STICK_RIGHT	0x02
+#define CFG_SPY_OFF	0x80
+#define CFG_LOW_LATENCY	0x40
 
 /* The controller types, g_cfg.usb_type. */
 #define PUCK_TYPE_PRO1		0	/* Switch 1 Pro Controller */
@@ -194,6 +216,28 @@ struct puck_fw {
 };
 
 extern struct puck_fw g_fw;
+
+/*
+ * STICK TUNING, a record of its own (the settings record is full).
+ *
+ * snap_ms: the snap-back filter's window, 0 for off. When a stick is let go
+ * from past SNAP_OUT_PCT and reaches the middle, its spring carries it
+ * through to the other side for a few milliseconds, and a game reads that as
+ * a press the other way. For snap_ms after the release, a reading on the far
+ * side of the middle is held at the middle unless it goes past snap_pct of
+ * full travel, which a real flick does and a bounce does not. A push back the
+ * way the stick came ends the window at once.
+ */
+#define PUCK_TUNE_VERSION 1
+
+struct puck_tune {
+	uint8_t version;
+	uint8_t snap_ms;	/* 0 = off */
+	uint8_t snap_pct;	/* far-side travel that counts as meant */
+	uint8_t reserved[5];
+};
+
+extern struct puck_tune g_tune;
 
 /* The live settings. Read freely; change through puck_settings_save(). */
 extern struct puck_settings g_cfg;

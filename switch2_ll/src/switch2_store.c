@@ -719,6 +719,25 @@ bool switch2_store_load_colors(void *col, size_t len)
 }
 
 /* The reported firmware versions, clear of the chimes' ids above 39. */
+/* The stick tuning record, struct puck_tune, clear of every id above. */
+#define NVS_ID_TUNE 54
+
+int switch2_store_save_tune(const void *t, size_t len)
+{
+	if (!g_mounted) {
+		return -EIO;
+	}
+	return nvs_write(&fs, NVS_ID_TUNE, t, len) < 0 ? -EIO : 0;
+}
+
+bool switch2_store_load_tune(void *t, size_t len)
+{
+	if (!g_mounted) {
+		return false;
+	}
+	return nvs_read(&fs, NVS_ID_TUNE, t, len) == (ssize_t)len;
+}
+
 #define NVS_ID_FW 48
 
 int switch2_store_save_fw(const void *fw, size_t len)

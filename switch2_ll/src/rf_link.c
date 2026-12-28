@@ -1280,10 +1280,19 @@ void rf_link_task(void)
 	}
 
 	if (now - last_report >= 2000) {
+		static uint32_t last_polls, last_fresh;
+		uint32_t dt = last_report ? now - last_report : 2000u;
+
 		last_report = now;
-		printk("rf: %u polls, %u replies, %u crc-bad |",
+		printk("rf: %u polls, %u replies, %u crc-bad | %s loop, "
+		       "%u polls/s, %u new reports/s, %u snap-backs held |",
 		       (unsigned)g_polls, (unsigned)g_replies,
-		       (unsigned)g_crc_bad);
+		       (unsigned)g_crc_bad, rf_link_fast() ? "4 ms" : "10 ms",
+		       (unsigned)((g_polls - last_polls) * 1000u / dt),
+		       (unsigned)((g_fresh[0] - last_fresh) * 1000u / dt),
+		       (unsigned)puck_input_snap_held());
+		last_polls = g_polls;
+		last_fresh = g_fresh[0];
 		for (int s = 0; s < PUCK_HID_SLOTS; s++) {
 			if (!puck_hid_bond(s)) {
 				continue;
@@ -1310,8 +1319,29 @@ void rf_link_task(void)
 #define RF_THREAD_STACK 1024
 #define RF_THREAD_PRIO  7
 
+/*
+ * THE LOW-LATENCY LOOP, CFG_LOW_LATENCY. The default pass is poll, service USB,
+ * sleep 10 ms: about 11 ms a cycle, so a press waits up to that long to be
+ * polled at all, whatever the USB endpoint's 1 ms interval. 4 ms is the poll
+ * cycle Valve's own dongle runs, and the Pro Controller's STREAM_MS of 8 then
+ * becomes the real report rate instead of a floor that 10 ms always passed.
+ *
+ * Never in dongle mode. A faster loop there once wedged the CDC console, and
+ * the config page that turns this off talks over that console. Never while
+ * the radio is shared with BLE either; that path has its own timing.
+ */
+#define RF_FAST_PERIOD_MS 4
+
+bool rf_link_fast(void)
+{
+	return (g_cfg.pad_sticks & CFG_LOW_LATENCY) && !puck_usb_has_dongle() &&
+	       (puck_usb_is_pro() || puck_usb_is_pro2());
+}
+
 static void rf_thread_fn(void *a, void *b, void *c)
 {
+	int64_t fast_next = 0;
+
 	ARG_UNUSED(a); ARG_UNUSED(b); ARG_UNUSED(c);
 
 	while (1) {
@@ -1368,7 +1398,25 @@ static void rf_thread_fn(void *a, void *b, void *c)
 		switch_pro_usb_task();
 		switch_pro_mouse_task();
 
-		k_sleep(K_MSEC(10));
+		if (rf_link_fast()) {
+			/*
+			 * LOW LATENCY: a fixed deadline every RF_FAST_PERIOD_MS,
+			 * so the pass's own radio time is inside the period
+			 * rather than added to it. A pass that overran starts
+			 * the next at once and re-anchors, never bursting to
+			 * catch up.
+			 */
+			int64_t t = k_uptime_get();
+
+			fast_next += RF_FAST_PERIOD_MS;
+			if (fast_next <= t || fast_next > t + RF_FAST_PERIOD_MS) {
+				fast_next = t + RF_FAST_PERIOD_MS;
+			}
+			k_sleep(K_TIMEOUT_ABS_MS(fast_next));
+		} else {
+			fast_next = 0;
+			k_sleep(K_MSEC(10));
+		}
 	}
 }
 

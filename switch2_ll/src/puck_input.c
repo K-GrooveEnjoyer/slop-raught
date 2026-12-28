@@ -24,6 +24,7 @@
 
 #include "puck_input.h"
 #include "switch2_store.h"
+#include "puck_settings.h"
 
 static struct puck_input g_in[PUCK_HID_SLOTS];
 
@@ -283,6 +284,109 @@ int puck_input_imu_since(int slot, uint32_t *seq, struct puck_imu *out,
 	return got;
 }
 
+/*
+ * THE SNAP-BACK FILTER, g_tune.snap_ms. See struct puck_tune for what it
+ * fixes. Each stick is a vector, so a release from a diagonal is caught the
+ * same as one from a cardinal, and the far side is wherever the dot product
+ * with the last pushed-out position is negative.
+ *
+ *   OUT     past this the stick counts as pushed out, and its position is
+ *           remembered as the direction a release would bounce away from
+ *   MID     inside this it counts as back in the middle
+ *   RELEASE the most time from last being out to being in the middle: a
+ *           spring return takes about 10 to 20 ms, a thumb easing the stick
+ *           back takes longer and its stick settles without overshoot
+ */
+#define SNAP_OUT	(32767 * 40 / 100)
+#define SNAP_MID	(32767 * 15 / 100)
+#define SNAP_RELEASE_MS	40
+
+struct snap_stick {
+	int16_t px, py;		/* last position past OUT */
+	uint32_t t_out;		/* when it was last there */
+	uint32_t until;		/* the window's end, while armed */
+	bool out_seen;
+	bool armed;
+};
+
+static struct snap_stick g_snap[PUCK_HID_SLOTS][2];
+static uint32_t g_snap_held;
+
+uint32_t puck_input_snap_held(void)
+{
+	return g_snap_held;
+}
+
+static int64_t mag2(int32_t x, int32_t y)
+{
+	return (int64_t)x * x + (int64_t)y * y;
+}
+
+static void snap_filter(struct snap_stick *st, int16_t *x, int16_t *y,
+			uint32_t now)
+{
+	int64_t m = mag2(*x, *y);
+	int64_t thr;
+
+	if (!g_tune.snap_ms) {
+		st->armed = false;
+		st->out_seen = false;
+		return;
+	}
+	thr = (int64_t)32767 * g_tune.snap_pct / 100;
+	thr *= thr;
+
+	if (st->armed && (int32_t)(now - st->until) >= 0) {
+		st->armed = false;
+	}
+
+	if (st->armed) {
+		int64_t dot = (int64_t)*x * st->px + (int64_t)*y * st->py;
+
+		if (dot > 0 && m > (int64_t)SNAP_OUT * SNAP_OUT) {
+			st->armed = false;	/* pushed back out the same way */
+		} else if (dot <= 0 && m >= thr) {
+			st->armed = false;	/* a real flick the other way */
+		} else {
+			if (dot < 0 && m > (int64_t)SNAP_MID * SNAP_MID / 4) {
+				g_snap_held++;
+			}
+			*x = 0;
+			*y = 0;
+			return;
+		}
+	}
+
+	if (m > (int64_t)SNAP_OUT * SNAP_OUT) {
+		st->px = *x;
+		st->py = *y;
+		st->t_out = now;
+		st->out_seen = true;
+	} else if (st->out_seen) {
+		/*
+		 * Back in the middle, or already through it: at 4 ms a report,
+		 * a fast spring can go from out on one side to the bounce on
+		 * the other between two readings and never be seen in the
+		 * middle at all.
+		 */
+		int64_t dot = (int64_t)*x * st->px + (int64_t)*y * st->py;
+
+		if (m < (int64_t)SNAP_MID * SNAP_MID || dot < 0) {
+			st->out_seen = false;
+			if (now - st->t_out <= SNAP_RELEASE_MS &&
+			    (dot >= 0 || m < thr)) {
+				st->armed = true;
+				st->until = now + g_tune.snap_ms;
+				if (dot < 0 && m > (int64_t)SNAP_MID * SNAP_MID / 4) {
+					g_snap_held++;
+				}
+				*x = 0;
+				*y = 0;
+			}
+		}
+	}
+}
+
 bool puck_input_update(int slot, const uint8_t *rep, int len)
 {
 	struct puck_input *in;
@@ -302,6 +406,12 @@ bool puck_input_update(int slot, const uint8_t *rep, int len)
 	in->ly = (int16_t)s16off(rep, 10);
 	in->rx = (int16_t)s16off(rep, 12);
 	in->ry = (int16_t)s16off(rep, 14);
+	{
+		uint32_t now = k_uptime_get_32();
+
+		snap_filter(&g_snap[slot][0], &in->lx, &in->ly, now);
+		snap_filter(&g_snap[slot][1], &in->rx, &in->ry, now);
+	}
 
 	/* Both trackpads, absolute, where SDL's Triton structs put them. Only
 	 * meaningful while TB_LPADT or TB_RPADT says a finger is down. The

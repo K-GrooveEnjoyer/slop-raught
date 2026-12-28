@@ -269,6 +269,21 @@ static uint32_t pro_buttons(const struct puck_input *in, bool *gl, bool *gr)
 		jc |= puck_settings_pad_bit(g_cfg.map_qam);
 	}
 
+	/*
+	 * A paddle or QAM mapped to GL or GR presses that grip button, as L4
+	 * and R4 do by themselves. Only a Pro Controller 2 has them; the bits
+	 * are not part of any report, so they are dropped either way.
+	 */
+	if (gl != NULL) {
+		if (jc & JC_BTN_GL) {
+			*gl = true;
+		}
+		if (jc & JC_BTN_GR) {
+			*gr = true;
+		}
+	}
+	jc &= ~(uint32_t)(JC_BTN_GL | JC_BTN_GR);
+
 	return jc;
 }
 

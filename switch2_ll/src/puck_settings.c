@@ -29,6 +29,15 @@ BUILD_ASSERT(sizeof(struct puck_settings) == 44,
 struct puck_settings g_cfg;
 struct puck_colors g_col;
 struct puck_fw g_fw;
+struct puck_tune g_tune;
+
+static void puck_tune_defaults(struct puck_tune *t)
+{
+	memset(t, 0, sizeof(*t));
+	t->version = PUCK_TUNE_VERSION;
+	t->snap_ms = 0;
+	t->snap_pct = 50;
+}
 
 /* 2.2.0 is the lowest Pro Controller 2 version a console took without
  * offering an update, and the Joy-Con's captured 2.1.4 was offered one.
@@ -192,6 +201,10 @@ void puck_settings_init(void)
 	    g_col.version != PUCK_COLORS_VERSION) {
 		puck_colors_defaults(&g_col);
 	}
+	if (!switch2_store_load_tune(&g_tune, sizeof(g_tune)) ||
+	    g_tune.version != PUCK_TUNE_VERSION) {
+		puck_tune_defaults(&g_tune);
+	}
 	fw_kept = switch2_store_load_fw(&g_fw, sizeof(g_fw)) &&
 		  g_fw.version == PUCK_FW_VERSION;
 	if (!fw_kept) {
@@ -304,7 +317,8 @@ void puck_settings_init(void)
 	if (stored.version < 17) {
 		g_cfg.pad_sticks = 0;
 	}
-	if (stored.version >= 16 && stored.version < 18) {
+	if (stored.version >= 16 && stored.version < 19) {
+		/* 18 included: see PUCK_SETTINGS_VERSION */
 		/* Gains moved to tenths, so 8 times the old number */
 		static const uint8_t old_def[3] = { 1, 1, 4 };
 		struct puck_settings d;
@@ -318,6 +332,12 @@ void puck_settings_init(void)
 			}
 		}
 	}
+	if (stored.version < 18 && g_cfg.pad_sticks) {
+		/* 17 had one switch for both pads. */
+		g_cfg.pad_sticks = PAD_STICK_LEFT | PAD_STICK_RIGHT;
+	}
+	g_cfg.pad_sticks &= PAD_STICK_LEFT | PAD_STICK_RIGHT | CFG_SPY_OFF |
+			    CFG_LOW_LATENCY;
 	g_cfg.version = PUCK_SETTINGS_VERSION;
 	printk("cfg: settings loaded (version %u)\n", stored.version);
 }
@@ -327,8 +347,10 @@ int puck_settings_save(void)
 	g_cfg.version = PUCK_SETTINGS_VERSION;
 	g_col.version = PUCK_COLORS_VERSION;
 	g_fw.version = PUCK_FW_VERSION;
+	g_tune.version = PUCK_TUNE_VERSION;
 	if (switch2_store_save_settings(&g_cfg, sizeof(g_cfg)) ||
 	    switch2_store_save_colors(&g_col, sizeof(g_col)) ||
+	    switch2_store_save_tune(&g_tune, sizeof(g_tune)) ||
 	    switch2_store_save_debug()) {
 		return -EIO;
 	}
@@ -418,6 +440,12 @@ static const struct {
 	{ "down",    1u << 16 },
 	{ "left",    1u << 19 },
 	{ "right",   1u << 18 },
+	/* JC_BTN_GL and JC_BTN_GR: the Pro Controller 2's grip buttons. New
+	 * targets go on the end, so a stored index keeps its meaning. GL and GR
+	 * came first in the input-spy build, so C follows them here.
+	 */
+	{ "gl",      1u << 25 },
+	{ "gr",      1u << 26 },
 	{ "c",       1u << 24 },	/* JC_BTN_C, Switch 2 types only */
 };
 
@@ -444,6 +472,7 @@ struct cfg_field {
 	void *val;
 	uint8_t bytes;		/* 1 or 2 */
 	uint16_t min, max;
+	uint8_t mask;		/* nonzero: the setting is these bits of the byte, read as 0 or 1 */
 };
 
 /* One table drives get, set and validation, adding a setting here is enough. */
@@ -475,7 +504,12 @@ static const struct cfg_field CFG_FIELDS[] = {
 	{ "gyro.pitch",       &g_cfg.gyro_gain[0],     1, 0, 100 },
 	{ "gyro.roll",        &g_cfg.gyro_gain[1],     1, 0, 100 },
 	{ "gyro.yaw",         &g_cfg.gyro_gain[2],     1, 0, 100 },
-	{ "pad.sticks",       &g_cfg.pad_sticks,       1, 0, 1 },
+	{ "pad.stick.left",   &g_cfg.pad_sticks,       1, 0, 1, PAD_STICK_LEFT },
+	{ "pad.stick.right",  &g_cfg.pad_sticks,       1, 0, 1, PAD_STICK_RIGHT },
+	{ "spy.off",          &g_cfg.pad_sticks,       1, 0, 1, CFG_SPY_OFF },
+	{ "latency.low",      &g_cfg.pad_sticks,       1, 0, 1, CFG_LOW_LATENCY },
+	{ "stick.snap_ms",    &g_tune.snap_ms,         1, 0, 100 },
+	{ "stick.snap_pct",   &g_tune.snap_pct,        1, 10, 100 },
 	{ "debug.log",        &switch2_store_debug,    1, 0, 1 },
 	{ "rumble.enabled",   &g_cfg.rumble_enabled,   1, 0, 1 },
 	{ "rumble.strength",  &g_cfg.rumble_scale_pct, 1, 0, 255 },
@@ -512,12 +546,19 @@ static const struct cfg_field CFG_FIELDS[] = {
 
 static uint16_t field_get(const struct cfg_field *f)
 {
+	if (f->mask) {
+		return (*(uint8_t *)f->val & f->mask) ? 1 : 0;
+	}
 	return f->bytes == 2 ? *(uint16_t *)f->val : *(uint8_t *)f->val;
 }
 
 static void field_set(const struct cfg_field *f, uint16_t v)
 {
-	if (f->bytes == 2) {
+	if (f->mask) {
+		uint8_t *b = f->val;
+
+		*b = v ? (uint8_t)(*b | f->mask) : (uint8_t)(*b & ~f->mask);
+	} else if (f->bytes == 2) {
 		*(uint16_t *)f->val = v;
 	} else {
 		*(uint8_t *)f->val = (uint8_t)v;
@@ -571,6 +612,7 @@ static void cfg_emit_all(void)
 static void cfg_restore_defaults(void)
 {
 	puck_settings_defaults(&g_cfg);
+	puck_tune_defaults(&g_tune);
 	puck_colors_defaults(&g_col);
 	puck_fw_defaults(&g_fw);
 	switch2_store_debug = 0;
