@@ -27,6 +27,7 @@
 #include "switch2_store.h"
 #include "puck_settings.h"
 #include "puck_usb.h"
+#include "rf_link.h"
 
 static struct puck_input g_in[PUCK_HID_SLOTS];
 
@@ -330,7 +331,7 @@ struct snap_stick {
 };
 
 static struct snap_stick g_snap[PUCK_HID_SLOTS][2];
-static uint32_t g_snap_held, g_snap_thumb, g_snap_releases;
+static uint32_t g_snap_held, g_snap_thumb;
 
 void puck_input_snap_stats(uint32_t *held, uint32_t *thumb)
 {
@@ -377,10 +378,15 @@ static void snap_filter(struct snap_stick *st, int16_t *x, int16_t *y,
 	if (st->armed) {
 		int64_t dot = (int64_t)*x * st->px + (int64_t)*y * st->py;
 
-		if (dot > 0 && m > (int64_t)SNAP_OUT * SNAP_OUT) {
+		/* Back out within 45 degrees of the push. Any wider can be a
+		 * bounce that went sideways, which turns a character too.
+		 */
+		if (dot > 0 && m > (int64_t)SNAP_OUT * SNAP_OUT &&
+		    (float)dot * (float)dot >
+		    0.5f * (float)m * (float)mag2(st->px, st->py)) {
 			st->armed = false;	/* pushed back out the same way */
-		} else if (dot <= 0 && m >= thr) {
-			st->armed = false;	/* a real flick the other way */
+		} else if (m >= thr) {
+			st->armed = false;	/* a real flick elsewhere */
 		} else {
 			if (dot < 0 && m > SNAP_SMALL) {
 				g_snap_held++;
@@ -423,7 +429,6 @@ static void snap_filter(struct snap_stick *st, int16_t *x, int16_t *y,
 				st->t_arm = now;
 				st->lifted = !touched;
 				st->t_off = now;
-				g_snap_releases++;
 				if (dot < 0 && m > SNAP_SMALL) {
 					g_snap_held++;
 				}
@@ -525,97 +530,133 @@ static void deadzone(int16_t *x, int16_t *y, uint8_t pct)
  * THE IN-GAME RECORDER. The stick viewer works only in dongle mode, where the
  * controller is polled less often, and finds releases by the filter's own
  * rules, so it cannot show what the filter misses in play. This watches what
- * the console was sent instead: a stick pushed one way whose OUTPUT then goes
- * the other way for a moment and returns to the middle. It knows nothing of
- * the filter or of the touch sensor.
+ * the console was sent instead: a stick pushed one way whose OUTPUT then turns
+ * more than 60 degrees away for a moment and returns to the middle. It knows
+ * nothing of the filter's state or of the touch sensor.
  *
- * The last few are kept with the samples around them, along the push, and
- * saved when the controller turns off or changes type.
+ * The last few are kept with the samples around them, along the push and
+ * across it, and so are the last releases whatever became of them, for when
+ * the console was sent nothing wrong. Saved when the controller turns off or
+ * changes type, but never from dongle mode or a boot too short to be play.
  */
-#define REV_VERSION	1
-#define REV_EVENTS	6
-#define REV_SAMPLES	40
+#define REV_VERSION	2
+#define REV_EVENTS	5
+#define REV_RELEASES	3
+#define REV_SAMPLES	28
 #define REV_PUSH	0.25f	/* output past this is a push */
-#define REV_SEEN	0.05f	/* this far the other way is a reversal */
-#define REV_MEANT	0.50f	/* and this far is a real move */
+#define REV_SEEN	0.05f	/* this much elsewhere is wrong */
+#define REV_MIDDLE	0.15f	/* the raw stick inside this was let go */
 #define REV_AFTER_MS	200u	/* from the push */
 #define REV_LAST_MS	100u	/* longer is a real move */
+#define REV_MIN_MS	20000u
 
 struct rev_event {
 	uint8_t stick, peak;		/* 0 left; % */
 	uint16_t ms;			/* how long it went the other way */
 	uint8_t dt[REV_SAMPLES];	/* ms since the sample before */
-	int8_t raw[REV_SAMPLES];	/* % along the push */
-	int8_t out[REV_SAMPLES];
+	int8_t raw[2][REV_SAMPLES];	/* % along the push, and across it */
+	int8_t out[2][REV_SAMPLES];
 	uint8_t touch[REV_SAMPLES];
 };
 
 static struct rev_rec {
-	uint8_t version, pad;
-	uint8_t snap_ms, snap_pct, snap_thumb_ms, dz_l, dz_r, pad2;
+	uint8_t version, low_latency;
+	uint8_t snap_ms, snap_pct, snap_thumb_ms, dz_l, dz_r, pad;
 	uint32_t s;			/* session length */
-	uint32_t releases, count;	/* the filter's holds; reversals sent */
+	uint32_t releases, count;	/* sticks let go; wrong ways sent */
 	struct rev_event ev[REV_EVENTS];
+	struct rev_event rel[REV_RELEASES];
 } g_rev;
 
 static struct {
-	float px, py, peak;		/* the push, a unit vector */
-	uint32_t t_push, t_rev;
-	bool pushed, active;
+	float px, py, peak;		/* the push sent, a unit vector */
+	float rx, ry;			/* the push made, before the filters */
+	uint32_t t_push, t_rev, t_rel;
+	bool pushed, active, raw_out, releasing;
 } g_rev_st[2];
 
-static void rev_store(int k, uint32_t now)
+static void rev_store(struct rev_event *e, int k, float px, float py,
+		      float peak, uint32_t ms)
 {
-	struct rev_event *e = &g_rev.ev[g_rev.count++ % REV_EVENTS];
 	uint32_t first = g_stick_n > REV_SAMPLES ? g_stick_n - REV_SAMPLES : 0;
 
 	memset(e, 0, sizeof(*e));
 	e->stick = (uint8_t)k;
-	e->peak = (uint8_t)(g_rev_st[k].peak * 100.0f);
-	e->ms = (uint16_t)(now - g_rev_st[k].t_rev);
+	e->peak = (uint8_t)MIN(peak * 100.0f, 255.0f);
+	e->ms = (uint16_t)ms;
 	for (uint32_t i = first; i != g_stick_n; i++) {
 		const struct stick_sample *p = &g_stick[i % STICK_HIST];
 		uint32_t j = i - first;
 		uint32_t dt = i == first ? 0 :
 			      p->ms - g_stick[(i - 1) % STICK_HIST].ms;
-		float r = (float)p->raw[2 * k] * g_rev_st[k].px +
-			  (float)p->raw[2 * k + 1] * g_rev_st[k].py;
-		float o = (float)p->out[2 * k] * g_rev_st[k].px +
-			  (float)p->out[2 * k + 1] * g_rev_st[k].py;
+		const int16_t *v[2] = { &p->raw[2 * k], &p->out[2 * k] };
 
 		e->dt[j] = (uint8_t)MIN(dt, 255u);
-		e->raw[j] = (int8_t)CLAMP(r / 327.67f, -127.0f, 127.0f);
-		e->out[j] = (int8_t)CLAMP(o / 327.67f, -127.0f, 127.0f);
 		e->touch[j] = (p->touch >> k) & 1;
+		for (int w = 0; w < 2; w++) {
+			float x = (float)v[w][0] / 327.67f;
+			float y = (float)v[w][1] / 327.67f;
+			int8_t (*d)[REV_SAMPLES] = w ? e->out : e->raw;
+
+			d[0][j] = (int8_t)CLAMP(x * px + y * py, -127.0f, 127.0f);
+			d[1][j] = (int8_t)CLAMP(y * px - x * py, -127.0f, 127.0f);
+		}
 	}
 }
 
 /* After each sample is in the history. */
-static void rev_watch(int k, int16_t ox, int16_t oy, uint32_t now)
+static void rev_watch(int k, const struct stick_sample *p, uint32_t now)
 {
-	float x = (float)ox / 32767.0f, y = (float)oy / 32767.0f;
-	float m = sqrtf(x * x + y * y);
-	float back = -(x * g_rev_st[k].px + y * g_rev_st[k].py);
+	float x = (float)p->out[2 * k] / 32767.0f;
+	float y = (float)p->out[2 * k + 1] / 32767.0f;
+	float rx = (float)p->raw[2 * k] / 32767.0f;
+	float ry = (float)p->raw[2 * k + 1] / 32767.0f;
+	float m = sqrtf(x * x + y * y), rm = sqrtf(rx * rx + ry * ry);
+	bool away = m > REV_SEEN &&
+		    x * g_rev_st[k].px + y * g_rev_st[k].py < 0.5f * m;
 
-	if (g_rev_st[k].active) {
-		if (back > g_rev_st[k].peak) {
-			g_rev_st[k].peak = back;
+	/* Releases, by the raw stick */
+	if (g_rev_st[k].releasing) {
+		if (now - g_rev_st[k].t_rel >= 72u) {
+			rev_store(&g_rev.rel[g_rev.releases++ % REV_RELEASES], k,
+				  g_rev_st[k].rx, g_rev_st[k].ry, 0.0f, 0);
+			g_rev_st[k].releasing = false;
 		}
-		if (back > REV_MEANT || now - g_rev_st[k].t_rev > REV_LAST_MS) {
+	} else if (g_rev_st[k].raw_out &&
+		   (rm < REV_MIDDLE ||
+		    rx * g_rev_st[k].rx + ry * g_rev_st[k].ry < 0.0f)) {
+		g_rev_st[k].raw_out = false;
+		g_rev_st[k].releasing = true;
+		g_rev_st[k].t_rel = now;
+	} else if (rm > 0.6f) {
+		g_rev_st[k].rx = rx / rm;
+		g_rev_st[k].ry = ry / rm;
+		g_rev_st[k].raw_out = true;
+	}
+
+	/* Wrong ways, by what was sent */
+	if (g_rev_st[k].active) {
+		g_rev_st[k].peak = MAX(g_rev_st[k].peak, m);
+		if (now - g_rev_st[k].t_rev > REV_LAST_MS) {
 			g_rev_st[k].active = false;	/* a real move */
 			g_rev_st[k].pushed = false;
-		} else if (back < REV_SEEN) {
-			rev_store(k, now);
+		} else if (!away) {
+			if (m <= REV_SEEN) {
+				rev_store(&g_rev.ev[g_rev.count++ % REV_EVENTS],
+					  k, g_rev_st[k].px, g_rev_st[k].py,
+					  g_rev_st[k].peak,
+					  now - g_rev_st[k].t_rev);
+			}
 			g_rev_st[k].active = false;
 			g_rev_st[k].pushed = false;
 		}
 		return;
 	}
-	if (g_rev_st[k].pushed && back > REV_SEEN &&
+	if (g_rev_st[k].pushed && away &&
 	    now - g_rev_st[k].t_push <= REV_AFTER_MS) {
 		g_rev_st[k].active = true;
 		g_rev_st[k].t_rev = now;
-		g_rev_st[k].peak = back;
+		g_rev_st[k].peak = m;
 	} else if (m > REV_PUSH) {
 		g_rev_st[k].px = x / m;
 		g_rev_st[k].py = y / m;
@@ -626,26 +667,37 @@ static void rev_watch(int k, int16_t ox, int16_t oy, uint32_t now)
 
 void puck_input_rev_save(void)
 {
+	/* A boot of a few seconds, or dongle mode, would replace the session */
+	if (puck_usb_has_dongle() || k_uptime_get_32() < REV_MIN_MS ||
+	    !g_rev.releases) {
+		return;
+	}
 	g_rev.version = REV_VERSION;
+	g_rev.low_latency = rf_link_fast() ? 1 : 0;
 	g_rev.snap_ms = g_tune.snap_ms;
 	g_rev.snap_pct = g_tune.snap_pct;
 	g_rev.snap_thumb_ms = g_tune.snap_thumb_ms;
 	g_rev.dz_l = g_tune.dz_l;
 	g_rev.dz_r = g_tune.dz_r;
 	g_rev.s = k_uptime_get_32() / 1000u;
-	g_rev.releases = g_snap_releases;
-	if (g_rev.releases || g_rev.count) {
-		(void)switch2_store_save_rev(&g_rev, sizeof(g_rev));
-	}
+	(void)switch2_store_save_rev(&g_rev, sizeof(g_rev));
 }
 
-/* $rev: the saved session, one note= line per reversal, oldest first. Only in
- * dongle mode, so g_rev itself is free to read it into.
+static void rev_print(const struct rev_event *e, char kind)
+{
+	printk("note=%c %c %u %u", kind, e->stick ? 'R' : 'L', e->peak, e->ms);
+	for (int j = 0; j < REV_SAMPLES; j++) {
+		printk(" %u:%d:%d:%d:%d:%u", e->dt[j], e->raw[0][j], e->raw[1][j],
+		       e->out[0][j], e->out[1][j], e->touch[j]);
+	}
+	printk("\n");
+}
+
+/* $rev: the saved session, a note= line each, oldest first. Only in dongle
+ * mode, so g_rev itself is free to read it into.
  */
 void puck_input_rev_dump(void)
 {
-	uint32_t n;
-
 	if (!puck_usb_has_dongle() ||
 	    !switch2_store_load_rev(&g_rev, sizeof(g_rev)) ||
 	    g_rev.version != REV_VERSION) {
@@ -653,19 +705,16 @@ void puck_input_rev_dump(void)
 	}
 	printk("s=%u\nreleases=%u\ncount=%u\n", g_rev.s, g_rev.releases,
 	       g_rev.count);
-	printk("set=window %u, pass-through %u, thumb hold %u, deadzone %u/%u\n",
+	printk("set=window %u, pass-through %u, thumb hold %u, deadzone %u/%u, low latency %s\n",
 	       g_rev.snap_ms, g_rev.snap_pct, g_rev.snap_thumb_ms, g_rev.dz_l,
-	       g_rev.dz_r);
-	n = MIN(g_rev.count, REV_EVENTS);
-	for (uint32_t i = g_rev.count - n; i != g_rev.count; i++) {
-		const struct rev_event *e = &g_rev.ev[i % REV_EVENTS];
-
-		printk("note=%c %u %u", e->stick ? 'R' : 'L', e->peak, e->ms);
-		for (int j = 0; j < REV_SAMPLES; j++) {
-			printk(" %u:%d:%d:%u", e->dt[j], e->raw[j], e->out[j],
-			       e->touch[j]);
-		}
-		printk("\n");
+	       g_rev.dz_r, g_rev.low_latency ? "on" : "off");
+	for (uint32_t i = g_rev.count - MIN(g_rev.count, REV_EVENTS);
+	     i != g_rev.count; i++) {
+		rev_print(&g_rev.ev[i % REV_EVENTS], 'W');
+	}
+	for (uint32_t i = g_rev.releases - MIN(g_rev.releases, REV_RELEASES);
+	     i != g_rev.releases; i++) {
+		rev_print(&g_rev.rel[i % REV_RELEASES], 'N');
 	}
 }
 
@@ -711,8 +760,8 @@ bool puck_input_update(int slot, const uint8_t *rep, int len)
 			e->out[2] = in->rx; e->out[3] = in->ry;
 			g_stick_n++;
 			if (!puck_usb_has_dongle()) {
-				rev_watch(0, in->lx, in->ly, now);
-				rev_watch(1, in->rx, in->ry, now);
+				rev_watch(0, e, now);
+				rev_watch(1, e, now);
 			}
 		}
 	}

@@ -691,7 +691,8 @@
       <h2>In-game recorder</h2>
       <p class="why">Wrong-way stick input that actually reached the console the last time you
         played: a stick pushed one way, then sent the other way for a moment. Saved when the
-        controller turns off or changes type. A small, quick tap you meant can show up too.</p>
+        controller turns off or changes type, after 20 seconds or more. The last three releases
+        are listed too. A small, quick tap you meant can show up.</p>
       <div class="actions">
         <button type="button" id="rev-copy" disabled>Copy</button>
       </div>
@@ -727,7 +728,8 @@
       </div>
       <div class="row">
         <label>Pass-through<div class="hint">Travel the other way, in %, that always counts
-          as a real move</div></label>
+          as a real move. Keep it 20 or more above the worst bounce in the viewer, which
+          sees the stick too seldom to catch the peak</div></label>
         <div class="ctl" data-slider="stick.snap_pct"></div>
       </div>
       <div class="row">
@@ -1005,7 +1007,7 @@
       : 'No session saved yet.';
   }
 
-  /* The in-game recorder, $rev: dt:raw:out:touch per sample, along the push. */
+  /* The in-game recorder, $rev: dt:raw:across:out:across:touch per sample. */
   async function loadRev() {
     const r = await send('rev');
     if (r.count === undefined) {
@@ -1013,16 +1015,18 @@
       $('#rev-copy').disabled = true;
       return;
     }
-    const L = ['played ' + r.s + ' s, ' + r.releases + ' releases filtered, ' + r.count +
+    const L = ['played ' + r.s + ' s, ' + r.releases + ' releases, ' + r.count +
                ' wrong-way inputs reached the console', r.set];
-    r.note.forEach((n, i) => {
-      const [st, peak, ms, ...v] = n.split(' ');
-      const p = v.map(x => x.split(':').map(Number)).slice(-24);
-      const row = (name, f) => name.padEnd(8) + p.map(x => String(f(x)).padStart(4)).join('');
-      L.push('', '#' + (i + 1) + ' ' + (st === 'R' ? 'right' : 'left') + ', ' + peak +
-             '% the wrong way for ' + ms + ' ms',
-             row('ms', x => x[0]), row('stick', x => x[1]), row('console', x => x[2]),
-             row('thumb', x => x[3] ? 'on' : '-'));
+    r.note.forEach(n => {
+      const [kind, st, peak, ms, ...v] = n.split(' ');
+      const p = v.map(x => x.split(':').map(Number));
+      const row = (name, f) => name.padEnd(13) + p.map(x => String(f(x)).padStart(4)).join('');
+      L.push('', (kind === 'W' ? 'WRONG WAY, ' : 'last releases, ') +
+             (st === 'R' ? 'right' : 'left') +
+             (kind === 'W' ? ', ' + peak + '% for ' + ms + ' ms' : ''),
+             row('ms', x => x[0]), row('stick', x => x[1]), row('  sideways', x => x[2]),
+             row('console', x => x[3]), row('  sideways', x => x[4]),
+             row('thumb', x => x[5] ? 'on' : '-'));
     });
     $('#rev').textContent = L.join('\n');
     $('#rev-copy').disabled = false;
