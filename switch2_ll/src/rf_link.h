@@ -89,6 +89,14 @@ void rf_link_dump(void);
 /* True while the low-latency loop is in effect, see CFG_LOW_LATENCY. */
 bool rf_link_fast(void);
 
+/* The same in a Pro Controller 2, where passes also follow the console's reads
+ * and each sends its own report. See usb_sync.h.
+ */
+bool rf_link_synced(void);
+
+/* When slot 0's newest report arrived, rf_micros(). False before the first. */
+bool rf_link_fresh_us(uint32_t *us);
+
 #endif /* RF_LINK_H */
 
 /*

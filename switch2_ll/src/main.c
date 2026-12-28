@@ -1296,6 +1296,7 @@ static void presence_fn(struct k_work *work)
 			gone = true;
 			printk("the controller is off\n");
 			puck_input_meter_save(g_cfg.usb_type);
+			switch2_usb_lag_save();
 			if (presence_usb()) {
 				puck_usb_present(false);
 			}

@@ -947,3 +947,21 @@ bool switch2_store_load_meter(void *rec, size_t len)
 {
 	return g_mounted && nvs_read(&fs, NVS_ID_METER, rec, len) == (ssize_t)len;
 }
+
+/* The latency readout's last sessions, 55 with low latency off and 56 on */
+#define NVS_ID_LAG_BASE 55
+
+int switch2_store_save_lag(int synced, const void *rec, size_t len)
+{
+	if (!g_mounted) {
+		return -EIO;
+	}
+	return nvs_write(&fs, NVS_ID_LAG_BASE + (synced ? 1 : 0), rec, len) < 0 ?
+	       -EIO : 0;
+}
+
+bool switch2_store_load_lag(int synced, void *rec, size_t len)
+{
+	return g_mounted && nvs_read(&fs, NVS_ID_LAG_BASE + (synced ? 1 : 0),
+				     rec, len) == (ssize_t)len;
+}

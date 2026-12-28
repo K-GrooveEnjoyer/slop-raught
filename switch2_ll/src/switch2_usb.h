@@ -85,4 +85,16 @@ void switch2_usb_rumble_left(const uint8_t *data, size_t len);
  */
 bool switch2_motion_left_samples(int16_t a[3][3], int16_t g[3][3]);
 
+/* us until the RF pass that best meets the console's next read, 0 when its
+ * reads are not being timed. See usb_sync.h.
+ */
+uint32_t switch2_usb_sync_wait_us(void);
+
+/* The latency readout: a lost radio poll and whether its retry worked, the
+ * session saved, and both saved sessions printed.
+ */
+void switch2_usb_lag_poll(bool rescued);
+void switch2_usb_lag_save(void);
+void switch2_usb_lag_dump(void);
+
 #endif /* SWITCH2_USB_H */

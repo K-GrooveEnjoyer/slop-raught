@@ -8,6 +8,7 @@
 
 #include "puck_settings.h"
 #include "switch2_store.h"
+#include "switch2_usb.h"
 
 /* The version bytes took unlock_mask's place, so nothing after them moved. */
 BUILD_ASSERT(offsetof(struct puck_settings, gyro_gain) == 3 &&
@@ -997,6 +998,11 @@ void puck_settings_command(char *line)
 		/* The stick viewer, for the config page's Controls tab */
 		printk("%s\n", CFG_BEGIN);
 		puck_input_sticks_dump();
+		printk("%s\n", CFG_END);
+	} else if (!strcmp(line, "lag")) {
+		/* The latency readout, for the config page's Latency card */
+		printk("%s\n", CFG_BEGIN);
+		switch2_usb_lag_dump();
 		printk("%s\n", CFG_END);
 	} else if (!strcmp(line, "imu")) {
 		/* The gyro meter, for the config page's Debug section */

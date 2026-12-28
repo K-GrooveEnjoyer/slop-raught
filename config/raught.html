@@ -646,15 +646,19 @@
 
     <section data-tab="puck">
       <h2>Latency</h2>
-      <p class="why">RF poll and USB service loop period. Pro Controller and Pro
-        Controller 2 only; dongle mode always runs 10 ms.</p>
+      <p class="why">When the puck polls the controller. Pro Controller and Pro
+        Controller 2 only; dongle mode always runs a 10 ms loop.</p>
       <div class="row">
-        <label>Low latency<div class="hint">4 ms fixed-deadline loop instead of
-          10 ms plus poll time. Pro Controller reports go to 125 Hz from 100 Hz;
-          Pro Controller 2 gets fresh input up to 250 Hz. Applies
+        <label>Low latency<div class="hint">4 ms loop instead of 10 ms plus poll time.
+          As a Pro Controller 2, each poll is also timed to finish just before the
+          console's next USB read, and a lost poll is retried at once. Applies
           immediately.</div></label>
         <div class="ctl"><input type="checkbox" data-key="latency.low"></div>
       </div>
+      <p class="hint">Last Pro Controller 2 session with the switch off and on: the age of
+        the input when the console read it, from its arrival at the puck by radio. Saved
+        when the controller turns off or changes type, after 10 seconds or more.</p>
+      <pre id="lag" class="log"></pre>
     </section>
 
     <section data-tab="controls">
@@ -964,6 +968,26 @@
 
   const hex2 = n => n.toString(16).padStart(2, '0');
 
+  /* The latency readout, $lag: on.* and off.*, whichever have a session. */
+  async function loadLag() {
+    const r = await send('lag');
+    const cols = ['off', 'on'].filter(k => +r[k + '.n']);
+    const ms = v => (v / 1000).toFixed(1) + ' ms';
+    const rows = [
+      ['', k => k],
+      ['average age', k => ms(r[k + '.avg'])],
+      ['99% under', k => +r[k + '.p99_ms'] > 15 ? '15 ms +' : r[k + '.p99_ms'] + ' ms'],
+      ['worst', k => ms(r[k + '.max'])],
+      ['reads/s', k => r[k + '.rate']],
+      ['reports skipped', k => r[k + '.skipped']],
+      ['polls lost', k => k === 'on' ? r['on.missed'] : '-'],
+      ['  saved by retry', k => k === 'on' ? r['on.rescued'] : '-'],
+    ];
+    $('#lag').textContent = cols.length
+      ? rows.map(([n, f]) => n.padEnd(18) + cols.map(k => String(f(k)).padStart(10)).join('')).join('\n')
+      : 'No session saved yet.';
+  }
+
   async function load() {
     const v = await send('get');
     $('#empty').classList.add('hide');
@@ -994,6 +1018,7 @@
     $('#fw').textContent = 'Settings format version ' + (v.version || '?') +
                            ' · changes save immediately';
     paintPad();
+    await loadLag();
     setStatus('Loaded', 'ok');
   }
 
