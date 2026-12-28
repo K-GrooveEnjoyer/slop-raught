@@ -1219,7 +1219,7 @@ void switch2_usb_lag_poll(bool answered)
 	uint32_t now = k_uptime_get_32();
 	uint32_t quiet;
 
-	if (!puck_log_on(LOG_OFF_LATENCY)) {
+	if (!puck_log_on(LOG_LATENCY)) {
 		return;
 	}
 	key = irq_lock();
@@ -2371,7 +2371,7 @@ static int ns2_request(struct usbd_class_data *const c_data,
 
 	if (ep == EP_ADDR(NS2_EP_INTR_IN)) {
 		if (!err) {
-			if (puck_log_on(LOG_OFF_LATENCY)) {
+			if (puck_log_on(LOG_LATENCY)) {
 				lag_collected(rf_micros());
 			}
 		}

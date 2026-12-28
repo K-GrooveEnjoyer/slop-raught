@@ -140,7 +140,7 @@ static void meter_sample(uint32_t ts, int16_t gx, int16_t gy, int16_t gz)
 /* The page's live meter runs in dongle mode; in play it is only a log */
 static bool meter_wanted(void)
 {
-	return puck_log_on(LOG_OFF_GYRO) || puck_usb_has_dongle();
+	return puck_log_on(LOG_GYRO) || puck_usb_has_dongle();
 }
 
 static void meter_count_report(void)

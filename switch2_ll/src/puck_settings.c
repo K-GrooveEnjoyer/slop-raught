@@ -212,7 +212,11 @@ void puck_settings_init(void)
 				g_tune.version == 2 && !g_tune.snap_thumb_ms ?
 				100 : PUCK_SNAP_THUMB_MS;
 		}
-		g_tune.snap_pct = PUCK_SNAP_PCT;
+		if (g_tune.version < 4) {
+			g_tune.snap_pct = PUCK_SNAP_PCT;
+		}
+		g_tune.record = 0;
+		g_tune.logs = 0;
 		g_tune.version = PUCK_TUNE_VERSION;
 	}
 	fw_kept = switch2_store_load_fw(&g_fw, sizeof(g_fw)) &&
@@ -483,7 +487,6 @@ struct cfg_field {
 	uint8_t bytes;		/* 1 or 2 */
 	uint16_t min, max;
 	uint8_t mask;		/* nonzero: the setting is these bits of the byte, read as 0 or 1 */
-	bool inverted;		/* with mask: the bits set mean 0 */
 };
 
 /* One table drives get, set and validation, adding a setting here is enough. */
@@ -525,9 +528,9 @@ static const struct cfg_field CFG_FIELDS[] = {
 	{ "stick.snap_pct",   &g_tune.snap_pct,        1, 10, 100 },
 	{ "stick.snap_thumb_ms", &g_tune.snap_thumb_ms, 1, 0, 100 },
 	{ "log.sticks",       &g_tune.record,          1, 0, 1 },
-	{ "log.latency",      &g_tune.log_off, 1, 0, 1, LOG_OFF_LATENCY, true },
-	{ "log.radio",        &g_tune.log_off, 1, 0, 1, LOG_OFF_RADIO, true },
-	{ "log.gyro",         &g_tune.log_off, 1, 0, 1, LOG_OFF_GYRO, true },
+	{ "log.latency",      &g_tune.logs, 1, 0, 1, LOG_LATENCY },
+	{ "log.radio",        &g_tune.logs, 1, 0, 1, LOG_RADIO },
+	{ "log.gyro",         &g_tune.logs, 1, 0, 1, LOG_GYRO },
 	{ "debug.log",        &switch2_store_debug,    1, 0, 1 },
 	{ "rumble.enabled",   &g_cfg.rumble_enabled,   1, 0, 1 },
 	{ "rumble.strength",  &g_cfg.rumble_scale_pct, 1, 0, 255 },
@@ -565,7 +568,7 @@ static const struct cfg_field CFG_FIELDS[] = {
 static uint16_t field_get(const struct cfg_field *f)
 {
 	if (f->mask) {
-		return ((*(uint8_t *)f->val & f->mask) != 0) != f->inverted;
+		return (*(uint8_t *)f->val & f->mask) ? 1 : 0;
 	}
 	return f->bytes == 2 ? *(uint16_t *)f->val : *(uint8_t *)f->val;
 }
@@ -575,7 +578,7 @@ static void field_set(const struct cfg_field *f, uint16_t v)
 	if (f->mask) {
 		uint8_t *b = f->val;
 
-		*b = (v != 0) != f->inverted ? (uint8_t)(*b | f->mask) : (uint8_t)(*b & ~f->mask);
+		*b = v ? (uint8_t)(*b | f->mask) : (uint8_t)(*b & ~f->mask);
 	} else if (f->bytes == 2) {
 		*(uint16_t *)f->val = v;
 	} else {

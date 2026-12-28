@@ -233,8 +233,9 @@ extern struct puck_fw g_fw;
  * Version 2 kept version 1's two bytes where they were and added the rest.
  * Version 3 made snap_touch, a switch, into snap_thumb_ms. From 4 snap_pct
  * is how far a move has to be held rather than reach, so it starts over.
+ * Version 5 turned the logs byte round, set for on, and starts every log off.
  */
-#define PUCK_TUNE_VERSION 4
+#define PUCK_TUNE_VERSION 5
 #define PUCK_SNAP_PCT 30
 #define PUCK_SNAP_THUMB_MS 40
 
@@ -246,19 +247,18 @@ struct puck_tune {
 	uint8_t dz_l;		/* left stick deadzone, % */
 	uint8_t dz_r;		/* right stick deadzone, % */
 	uint8_t record;		/* 1 = the in-game recorder runs; 0 by default */
-	uint8_t log_off;	/* LOG_OFF_*, set to stop one. All run at 0, as
-				 * they did before there were switches. */
+	uint8_t logs;		/* LOG_*, set to run one. None by default. */
 };
 
-#define LOG_OFF_LATENCY	0x01	/* the latency readout, $lag */
-#define LOG_OFF_RADIO	0x02	/* the radio link log, $link */
-#define LOG_OFF_GYRO	0x04	/* the gyro meter's saved session */
+#define LOG_LATENCY	0x01	/* the latency readout, $lag */
+#define LOG_RADIO	0x02	/* the radio link log, $link */
+#define LOG_GYRO	0x04	/* the gyro meter's saved session */
 
 extern struct puck_tune g_tune;
 
-static inline bool puck_log_on(uint8_t off_bit)
+static inline bool puck_log_on(uint8_t log)
 {
-	return !(g_tune.log_off & off_bit);
+	return (g_tune.logs & log) != 0;
 }
 
 /* The live settings. Read freely; change through puck_settings_save(). */
