@@ -1128,11 +1128,11 @@ static K_WORK_DELAYABLE_DEFINE(ns2_in, ns2_in_fn);
  * Old input and lost polls are set aside until the controller answers again,
  * and dropped if it never does: turning it off is not latency.
  */
-#define LAG_VERSION	2
+#define LAG_VERSION	3
 #define LAG_BUCKETS	16	/* 1 ms each, the last for everything longer */
 #define LAG_HOLD_US	((LAG_BUCKETS - 1) * 1000u)
 #define LAG_BACK_MS	400u	/* silent for longer is gone, not a dropout */
-#define LAG_DROP_MS	20u	/* silent this long, then back: a dropout */
+#define LAG_DROP_MS	40u	/* silent this long, then back: a dropout */
 #define LAG_MIN_N	2500u	/* about 10 s; shorter keeps the last one */
 #define LAG_FULL_N	400000u	/* about 27 min, then halved; sums fit in 64 */
 

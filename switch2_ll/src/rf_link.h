@@ -95,6 +95,10 @@ bool rf_link_pass_sends(void);
 /* When slot 0's newest report arrived, rf_micros(). False before the first. */
 bool rf_link_fresh_us(uint32_t *us);
 
+/* The link log: saved with the session's other records, and printed for $link */
+void rf_link_log_save(void);
+void rf_link_log_dump(void);
+
 #endif /* RF_LINK_H */
 
 /*

@@ -981,3 +981,19 @@ bool switch2_store_load_rev(void *rec, size_t len)
 {
 	return g_mounted && nvs_read(&fs, NVS_ID_REV, rec, len) == (ssize_t)len;
 }
+
+/* The radio link log's last session */
+#define NVS_ID_LINK 58
+
+int switch2_store_save_link(const void *rec, size_t len)
+{
+	if (!g_mounted) {
+		return -EIO;
+	}
+	return nvs_write(&fs, NVS_ID_LINK, rec, len) < 0 ? -EIO : 0;
+}
+
+bool switch2_store_load_link(void *rec, size_t len)
+{
+	return g_mounted && nvs_read(&fs, NVS_ID_LINK, rec, len) == (ssize_t)len;
+}

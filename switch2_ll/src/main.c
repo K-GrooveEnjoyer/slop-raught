@@ -1247,7 +1247,8 @@ void switch2_dual_left_pressed(void)
  * and dualpc. Nothing changes while the left Joy-Con registers or during a
  * wake or handover.
  */
-#define GONE_DARK_MS  2000
+/* Was 2000. A radio dropout that long also cost the console's handshake. */
+#define GONE_DARK_MS  5000
 #define GONE_CHECK_MS 250
 
 static void presence_fn(struct k_work *work);
@@ -1298,6 +1299,7 @@ static void presence_fn(struct k_work *work)
 			puck_input_meter_save(g_cfg.usb_type);
 			switch2_usb_lag_save();
 			puck_input_rev_save();
+			rf_link_log_save();
 			if (presence_usb()) {
 				puck_usb_present(false);
 			}

@@ -597,6 +597,12 @@
         <label>Channel<div class="hint">2 to 80</div></label>
         <div class="ctl"><input type="number" data-key="rf.channel" min="2" max="80"></div>
       </div>
+      <p class="hint">Radio link in the last session, saved when the controller turns off or
+        changes type, after 20 seconds or more.</p>
+      <pre id="link" class="log"></pre>
+      <div class="actions">
+        <button type="button" id="link-copy" disabled>Copy</button>
+      </div>
     </section>
 
     <section data-tab="controls">
@@ -999,13 +1005,41 @@
       ['new input/s', k => per(k, 'fresh')],
       ['reports skipped', k => r[k + '.skipped']],
       ['polls lost', k => (100 * r[k + '.lost'] / Math.max(1, r[k + '.polls'])).toFixed(1) + '%'],
-      ['dropouts 20 ms+', k => r[k + '.drops']],
+      ['dropouts 40 ms+', k => r[k + '.drops']],
       ['longest dropout', k => +r[k + '.drops'] ? r[k + '.drop_max'] + ' ms' : '-'],
     ];
     $('#lag').textContent = cols.length
       ? rows.map(([n, f]) => n.padEnd(18) + cols.map(k => String(f(k)).padStart(10)).join('')).join('\n')
       : 'No session saved yet.';
   }
+
+  /* The radio link log, $link: a note per silence, the longest ten. */
+  async function loadLink() {
+    const r = await send('link');
+    $('#link-copy').disabled = r.replies === undefined;
+    if (r.replies === undefined) { $('#link').textContent = 'No session saved yet.'; return; }
+    const t = ms => ms >= 1000 ? (ms / 1000).toFixed(1) + ' s' : ms + ' ms';
+    const L = ['played ' + r.s + ' s on channel ' + r.channel + ', low latency ' + (+r.low ? 'on' : 'off'),
+      'signal          ' + r.dbm + ' dBm average, ' + r.dbm_min + ' weakest',
+      'polls answered  ' + (100 * r.replies / r.polls).toFixed(1) + '%',
+      'dropouts        ' + r.drops + ' of 40 ms+, ' + r.long + ' of 0.5 s+, ' + t(+r.lost_ms) + ' in all'];
+    const d = r.note.map(n => n.split(' ').map(Number)).sort((a, b) => a[0] - b[0]);
+    if (d.length) {
+      L.push('', '   at     length  polls garbled part  gap  signal noise  max  last sent');
+      for (const [at, ms, polls, bad, part, gap, ago, rid, before, noise, max] of d) {
+        const f = (x, w) => String(x).padStart(w);
+        L.push(f((at / 1000).toFixed(1) + 's', 7) + f(t(ms), 9) + f(polls, 7) + f(bad, 8) + f(part, 5) +
+               f(gap, 5) + f(before, 8) + f(noise, 6) + f(max === -127 ? '-' : max, 5) + '  ' +
+               (rid ? ({ 128: 'rumble', 135: 'gyro' }[rid] || '0x' + rid.toString(16)) + ' ' + t(ago) + ' before' : '-'));
+      }
+    }
+    $('#link').textContent = L.join('\n');
+  }
+  $('#link-copy').onclick = () => {
+    navigator.clipboard.writeText($('#link').textContent)
+      .then(() => setStatus('Link log copied', 'ok'))
+      .catch(() => setStatus('Could not copy the link log', 'bad'));
+  };
 
   /* The in-game recorder, $rev: dt:raw:across:out:across:touch per sample. */
   async function loadRev() {
@@ -1071,6 +1105,7 @@
     paintPad();
     await loadLag();
     await loadRev();
+    await loadLink();
     setStatus('Loaded', 'ok');
   }
 

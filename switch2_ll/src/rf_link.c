@@ -75,6 +75,8 @@ static const uint8_t RF_PAIR_BASE[4] = { 0x69, 0x62, 0x65, 0x78 };
  */
 #define RF_BOOST_MS        3000u
 #define RF_BOOST_BEACON_MS 50u
+/* The same, from when slot 0 goes quiet in play */
+#define RF_LOST_BOOST_MS   10000u
 static uint32_t g_boost_until;
 
 static uint8_t g_sess_base[PUCK_HID_SLOTS][4];
@@ -304,6 +306,10 @@ static uint8_t g_relay_len[PUCK_HID_SLOTS];
 static uint8_t g_relay_shots[PUCK_HID_SLOTS];
 static struct k_spinlock g_relay_lock;
 
+/* Slot 0's last command sent, for the link log */
+static uint8_t g_sent_rid;
+static uint32_t g_sent_ms;
+
 /*
  * Queue a command for the controller, sent inside the next poll(s).
  *
@@ -447,6 +453,10 @@ static uint8_t build_poll(int slot, uint8_t *p)
 	memcpy(data, g_relay_data[slot], len);
 	g_relay_shots[slot]--;
 	k_spin_unlock(&g_relay_lock, key);
+	if (slot == 0) {
+		g_sent_rid = rid;
+		g_sent_ms = k_uptime_get_32();
+	}
 
 	/*
 	 * Land only what must execute. 0x9F is power-off. The 0x87 registers
@@ -651,6 +661,7 @@ static void type_chord(int slot, uint8_t type)
 		puck_input_meter_save(g_cfg.usb_type);
 		switch2_usb_lag_save();
 		puck_input_rev_save();
+		rf_link_log_save();
 	}
 
 	if (!dongle) {
@@ -931,6 +942,9 @@ static void poll_time_add(struct poll_time *p, uint32_t us)
  * length of an F-type reply left in rfrx, or 0. Prints nothing and takes no
  * locks but the relay's spinlock, so it can run in the radio interrupt.
  */
+static enum { HEARD_NOTHING, HEARD_PART, HEARD_GARBLED, HEARD_OTHER, HEARD_REPLY } g_heard;
+static int8_t g_heard_dbm;	/* the reply, or the bare channel for NOTHING */
+
 static uint8_t rf_poll_radio(int slot, uint32_t rx_win_us)
 {
 	uint8_t s1 = (uint8_t)(((g_poll_pid[slot]++ & 3) << 1) | 1);
@@ -975,9 +989,19 @@ static uint8_t rf_poll_radio(int slot, uint32_t rx_win_us)
 	while (!NRF_RADIO->EVENTS_END && (rf_micros() - t0) < rx_win_us) {
 	}
 
+	g_heard = NRF_RADIO->EVENTS_ADDRESS ? HEARD_PART : HEARD_NOTHING;
 	if (!NRF_RADIO->EVENTS_END && NRF_RADIO->EVENTS_ADDRESS) {
 		g_rt_cut++;
 	}
+	if (g_heard == HEARD_NOTHING && !NRF_RADIO->EVENTS_END) {
+		/* Still listening: how loud the channel is without us */
+		t0 = rf_micros();
+		NRF_RADIO->EVENTS_RSSIEND = 0;
+		NRF_RADIO->TASKS_RSSISTART = 1;
+		while (!NRF_RADIO->EVENTS_RSSIEND && rf_micros() - t0 < 10u) {
+		}
+	}
+	g_heard_dbm = -(int8_t)(NRF_RADIO->RSSISAMPLE & 0x7F);
 
 	if (NRF_RADIO->EVENTS_END) {
 		bool crcok = NRF_RADIO->CRCSTATUS & 1;
@@ -995,8 +1019,12 @@ static uint8_t rf_poll_radio(int slot, uint32_t rx_win_us)
 		if (!crcok) {
 			g_crc_bad++;
 			rxlen = 0;
+			g_heard = HEARD_GARBLED;
 		} else if (!rxlen || rxlen > 96 || rfrx[2] < 0xF0) {
 			rxlen = 0;
+			g_heard = HEARD_OTHER;
+		} else {
+			g_heard = HEARD_REPLY;
 		}
 	}
 
@@ -1063,6 +1091,150 @@ static void rf_poll_process(int slot, uint8_t rxlen)
 	}
 }
 
+/*
+ * THE LINK LOG: every silence of slot 0 in a session that ended, and what was
+ * heard meanwhile. The longest few are kept whole. Saved with the other
+ * records when the controller turns off or changes type.
+ *
+ * Nothing heard on a quiet channel is a controller that did not answer or
+ * was too faint; nothing on a loud one, or garbled replies, interference; and
+ * a gap between polls is the puck itself not asking.
+ */
+#define LINK_VERSION	1
+#define LINK_DROPS	10
+#define LINK_DROP_MS	40u	/* two missed polls or more at either rate */
+#define LINK_MIN_MS	20000u
+
+struct link_drop {
+	uint32_t at_ms, ms;		/* since boot; how long */
+	uint16_t polls, garbled, part;	/* asked; heard, but not whole */
+	uint16_t poll_gap;		/* the longest without asking, ms */
+	uint16_t sent_ago;		/* since the last command to it, ms */
+	uint8_t sent_rid;
+	int8_t before;			/* its last reply's strength, dBm */
+	int8_t noise, noise_max;	/* the channel during, dBm */
+};
+
+static struct link_rec {
+	uint8_t version, channel, low_latency, n;
+	uint32_t s, replies, polls;
+	int32_t dbm_sum;
+	int8_t dbm_min, pad[3];
+	uint32_t drops, long_drops;	/* 40 ms and up; half a second and up */
+	uint32_t lost_ms;
+	struct link_drop d[LINK_DROPS];
+} g_log;
+
+static struct {
+	struct link_drop d;
+	int32_t noise_sum;
+	uint32_t noise_n, last_poll;
+	int8_t dbm;
+} g_quiet;
+
+static void link_note(bool answered)
+{
+	uint32_t now = k_uptime_get_32();
+	uint32_t gap = g_quiet.last_poll ? now - g_quiet.last_poll : 0;
+	struct link_drop *d = &g_quiet.d;
+
+	g_quiet.last_poll = now;
+	if (!g_link_ms[0]) {
+		return;			/* not heard from yet */
+	}
+	g_log.polls++;
+	d->poll_gap = (uint16_t)MAX(d->poll_gap, MIN(gap, 65535u));
+	if (!answered) {
+		if (!d->polls) {
+			d->before = g_quiet.dbm;
+			d->sent_rid = g_sent_rid;
+			d->sent_ago = (uint16_t)MIN(now - g_sent_ms, 65535u);
+			d->noise_max = -127;
+		}
+		d->polls += d->polls < 65535 ? 1 : 0;
+		d->garbled += g_heard == HEARD_GARBLED ? 1 : 0;
+		d->part += g_heard == HEARD_PART || g_heard == HEARD_OTHER ? 1 : 0;
+		if (g_heard == HEARD_NOTHING) {
+			g_quiet.noise_sum += g_heard_dbm;
+			g_quiet.noise_n++;
+			d->noise_max = MAX(d->noise_max, g_heard_dbm);
+		}
+		return;
+	}
+
+	/* g_link_ms still holds the answer before this one */
+	d->ms = now - g_link_ms[0];
+	if (d->ms >= LINK_DROP_MS) {
+		int at = g_log.n;
+
+		d->at_ms = now - d->ms;
+		d->noise = g_quiet.noise_n ?
+			   (int8_t)(g_quiet.noise_sum / (int32_t)g_quiet.noise_n) : 0;
+		g_log.drops++;
+		g_log.long_drops += d->ms >= 500u ? 1 : 0;
+		g_log.lost_ms += d->ms;
+		if (g_log.n < LINK_DROPS) {
+			g_log.n++;
+		} else {
+			at = 0;
+			for (int i = 1; i < LINK_DROPS; i++) {
+				if (g_log.d[i].ms < g_log.d[at].ms) {
+					at = i;
+				}
+			}
+			if (g_log.d[at].ms >= d->ms) {
+				at = -1;
+			}
+		}
+		if (at >= 0) {
+			g_log.d[at] = *d;
+		}
+	}
+	memset(d, 0, sizeof(*d));
+	g_quiet.noise_sum = 0;
+	g_quiet.noise_n = 0;
+	g_quiet.dbm = g_heard_dbm;
+	g_log.replies++;
+	g_log.dbm_sum += g_heard_dbm;
+	g_log.dbm_min = MIN(g_log.dbm_min, g_heard_dbm);
+}
+
+void rf_link_log_save(void)
+{
+	if (puck_usb_has_dongle() || k_uptime_get_32() < LINK_MIN_MS ||
+	    !g_log.replies) {
+		return;
+	}
+	g_log.version = LINK_VERSION;
+	g_log.channel = RF_SESS_CH;
+	g_log.low_latency = rf_link_fast() ? 1 : 0;
+	g_log.s = k_uptime_get_32() / 1000u;
+	(void)switch2_store_save_link(&g_log, sizeof(g_log));
+}
+
+/* $link, in dongle mode, where g_log is unused and free to read into */
+void rf_link_log_dump(void)
+{
+	static struct link_rec r;
+
+	if (!switch2_store_load_link(&r, sizeof(r)) ||
+	    r.version != LINK_VERSION || !r.replies) {
+		return;
+	}
+	printk("s=%u\nchannel=%u\nlow=%u\npolls=%u\nreplies=%u\n", r.s,
+	       r.channel, r.low_latency, r.polls, r.replies);
+	printk("dbm=%d\ndbm_min=%d\ndrops=%u\nlong=%u\nlost_ms=%u\n",
+	       (int)(r.dbm_sum / (int32_t)r.replies), r.dbm_min, r.drops,
+	       r.long_drops, r.lost_ms);
+	for (int i = 0; i < MIN(r.n, LINK_DROPS); i++) {
+		const struct link_drop *d = &r.d[i];
+
+		printk("note=%u %u %u %u %u %u %u %u %d %d %d\n", d->at_ms, d->ms,
+		       d->polls, d->garbled, d->part, d->poll_gap, d->sent_ago,
+		       d->sent_rid, d->before, d->noise, d->noise_max);
+	}
+}
+
 static uint8_t rf_poll_slot(int slot)
 {
 	/*
@@ -1073,8 +1245,22 @@ static uint8_t rf_poll_slot(int slot)
 	bool was_live = rf_link_slot_live(slot);
 	uint8_t rxlen = rf_poll_radio(slot, RF_RX_WIN_US);
 
+	if (slot == 0) {
+		link_note(rxlen != 0);
+	}
 	if (slot == 0 && was_live) {
 		switch2_usb_lag_poll(rxlen != 0);
+	}
+	if (slot == 0) {
+		/* Gone quiet: look for it on every pass, not 10 times a second */
+		static bool heard;
+
+		if (rxlen) {
+			heard = true;
+		} else if (heard && !was_live) {
+			heard = false;
+			g_boost_until = k_uptime_get_32() + RF_LOST_BOOST_MS;
+		}
 	}
 
 	if (rxlen) {
