@@ -40,7 +40,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.17"
+VERSION = "1.18"
 FRAME_LEN = 23
 TEXT_MAX = 64
 BAUDS = (460800, 115200)    # now, and firmware up to v0.2.2-fork.2

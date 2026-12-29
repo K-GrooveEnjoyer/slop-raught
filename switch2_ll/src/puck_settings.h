@@ -236,11 +236,13 @@ extern struct puck_fw g_fw;
  * Version 6 added curve_l and curve_r on the end, so a shorter record is an
  * older one; see switch2_store_load_tune().
  *
- * curve_l, curve_r: the response curve's exponent per stick, in twentieths.
- * See stick_curve() in puck_input.c.
+ * Version 7 made those the output at half travel, from an exponent.
+ *
+ * curve_l, curve_r: the response curve per stick, as its output at half
+ * travel, in %. See stick_curve() in puck_input.c.
  */
-#define PUCK_TUNE_VERSION 6
-#define PUCK_CURVE_ONE 20	/* an exponent of 1, linear */
+#define PUCK_TUNE_VERSION 7
+#define PUCK_CURVE_LINEAR 50
 #define PUCK_SNAP_PCT 30
 #define PUCK_SNAP_THUMB_MS 40
 
@@ -253,8 +255,8 @@ struct puck_tune {
 	uint8_t dz_r;		/* right stick deadzone, % */
 	uint8_t record;		/* 1 = the in-game recorder runs; 0 by default */
 	uint8_t logs;		/* LOG_*, set to run one. None by default. */
-	uint8_t curve_l;	/* left stick exponent, in twentieths */
-	uint8_t curve_r;	/* right stick exponent, in twentieths */
+	uint8_t curve_l;	/* left stick, output at half travel, % */
+	uint8_t curve_r;	/* right stick, output at half travel, % */
 };
 
 #define PUCK_TUNE_MIN_LEN 8	/* the record up to version 5 */

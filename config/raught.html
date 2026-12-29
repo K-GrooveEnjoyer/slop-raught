@@ -503,29 +503,28 @@
 
     <section data-tab="sticks">
       <h2>Response curve</h2>
-      <p class="why">Output against stick travel, as a power of the distance from the middle.
-        Direction and full travel are unchanged. Applied after the deadzone. Preset names
-        follow Steam Input; Valve does not publish its formulas, so the exponents are this
-        firmware's own.</p>
+      <p class="why">Output against stick travel. Direction and full travel are unchanged.
+        Applied after the deadzone. The presets are Steam Input's, measured from a Steam
+        Controller to within 1 to 2%.</p>
       <div class="row">
         <label>Left stick<div class="hint" id="crv-left-e"></div></label>
         <div class="ctl"><select class="crv" data-side="left"></select></div>
       </div>
       <div class="row hide" data-crv-row="left">
-        <label>Left exponent<div class="hint">Above 1 gives small pushes less, below 1
+        <label>Left output at half travel<div class="hint">In %. Under 50 gives small pushes less, over 50
           more</div></label>
-        <div class="ctl" data-slider="stick.curve.left" data-scale="0.05"></div>
+        <div class="ctl" data-slider="stick.curve.left"></div>
       </div>
       <div class="row">
         <label>Right stick<div class="hint" id="crv-right-e"></div></label>
         <div class="ctl"><select class="crv" data-side="right"></select></div>
       </div>
       <div class="row hide" data-crv-row="right">
-        <label>Right exponent<div class="hint">Above 1 gives small pushes less, below 1
+        <label>Right output at half travel<div class="hint">In %. Under 50 gives small pushes less, over 50
           more</div></label>
-        <div class="ctl" data-slider="stick.curve.right" data-scale="0.05"></div>
+        <div class="ctl" data-slider="stick.curve.right"></div>
       </div>
-      <p class="hint stk-key hide" id="crv-warn">An exponent below 1 also amplifies drift
+      <p class="hint stk-key hide" id="crv-warn">A curve over 50% also amplifies drift
         around the middle. Set a deadzone on that stick.</p>
       <div class="stk">
         <figure><canvas id="crv-l" width="360" height="220"></canvas>
@@ -2757,14 +2756,14 @@
 
   /* --- response curves -----------------------------------------------------
    *
-   * The puck stores only an exponent. A preset is a name for one, and a value
+   * The puck stores the output at half travel. A preset is a name for one, and a value
    * that matches none shows as Custom.
    */
-  const CURVES = [['Linear', 1], ['Aggressive', 0.7], ['Relaxed', 1.5], ['Wide', 2],
-                  ['Extra Wide', 3]];
+  const CURVES = [['Linear', 50], ['Aggressive', 75], ['Relaxed', 35], ['Wide', 30],
+                  ['Extra Wide', 25]];
   const curveNum = side => document.querySelector('[data-key="stick.curve.' + side + '"]');
   for (const sel of document.querySelectorAll('.crv')) {
-    for (const [name, e] of CURVES) { sel.add(new Option(name, e)); }
+    for (const [name, half] of CURVES) { sel.add(new Option(name, half)); }
     sel.add(new Option('Custom', 'custom'));
     sel.addEventListener('change', () => {
       const num = curveNum(sel.dataset.side);
@@ -2781,15 +2780,15 @@
     let warn = false;
     ['left', 'right'].forEach((side, i) => {
       const sel = document.querySelector('.crv[data-side=' + side + ']');
-      const num = curveNum(side), e = +(num || {}).value || 1, dz = dzOf(i);
+      const num = curveNum(side), half = +(num || {}).value || 50, dz = dzOf(i);
       if (pick) {
-        const hit = CURVES.find(c => Math.abs(c[1] - e) < 0.01);
+        const hit = CURVES.find(c => c[1] === half);
         sel.value = hit ? hit[1] : 'custom';
       }
       document.querySelector('[data-crv-row=' + side + ']')
         .classList.toggle('hide', sel.value !== 'custom');
-      warn = warn || (e < 1 && !dz);
-      $('#crv-' + side + '-e').textContent = 'Exponent ' + e;
+      warn = warn || (half > 50 && !dz);
+      $('#crv-' + side + '-e').textContent = half + '% at half travel';
       const cv = $(i ? '#crv-r' : '#crv-l'), g = cv.getContext('2d');
       const p = 10, w = cv.width - 2 * p, h = cv.height - 2 * p;
       g.clearRect(0, 0, cv.width, cv.height);
@@ -2800,7 +2799,7 @@
       g.strokeStyle = cssv('--accent'); g.lineWidth = 2.5; g.beginPath();
       for (let n = 0; n <= w; n++) {
         const t = Math.max(0, (n / w - dz) / (1 - dz));
-        g.lineTo(p + n, p + h - h * Math.pow(t, e));
+        g.lineTo(p + n, p + h - h * t * half / (t * half + (1 - t) * (100 - half)));
       }
       g.stroke();
     });

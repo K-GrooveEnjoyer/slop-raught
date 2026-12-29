@@ -5,6 +5,7 @@
 #include <zephyr/kernel.h>
 #include <string.h>
 #include <errno.h>
+#include <math.h>
 
 #include "puck_settings.h"
 #include "switch2_store.h"
@@ -39,8 +40,8 @@ static void puck_tune_defaults(struct puck_tune *t)
 	t->version = PUCK_TUNE_VERSION;
 	t->snap_pct = PUCK_SNAP_PCT;
 	t->snap_thumb_ms = PUCK_SNAP_THUMB_MS;
-	t->curve_l = PUCK_CURVE_ONE;
-	t->curve_r = PUCK_CURVE_ONE;
+	t->curve_l = PUCK_CURVE_LINEAR;
+	t->curve_r = PUCK_CURVE_LINEAR;
 }
 
 /* 2.2.0 is the lowest Pro Controller 2 version a console took without
@@ -189,6 +190,21 @@ void puck_settings_defaults(struct puck_settings *s)
 	s->map_qam = pad_target_index("capture");
 }
 
+/* Version 6 kept an exponent in twentieths. Its presets keep their names. */
+static uint8_t curve_from_exponent(uint8_t e20)
+{
+	switch (e20) {
+	case 14: return 75;	/* Aggressive */
+	case 20: return PUCK_CURVE_LINEAR;
+	case 30: return 35;	/* Relaxed */
+	case 40: return 30;	/* Wide */
+	case 60: return 25;	/* Extra Wide */
+	default:
+		return (uint8_t)CLAMP(lroundf(100.0f * powf(0.5f, e20 / 20.0f)),
+				      10, 90);
+	}
+}
+
 void puck_settings_init(void)
 {
 	struct puck_settings stored;
@@ -222,8 +238,13 @@ void puck_settings_init(void)
 			g_tune.record = 0;
 			g_tune.logs = 0;
 		}
-		g_tune.curve_l = PUCK_CURVE_ONE;
-		g_tune.curve_r = PUCK_CURVE_ONE;
+		if (g_tune.version < 6) {
+			g_tune.curve_l = PUCK_CURVE_LINEAR;
+			g_tune.curve_r = PUCK_CURVE_LINEAR;
+		} else {
+			g_tune.curve_l = curve_from_exponent(g_tune.curve_l);
+			g_tune.curve_r = curve_from_exponent(g_tune.curve_r);
+		}
 		g_tune.version = PUCK_TUNE_VERSION;
 	}
 	fw_kept = switch2_store_load_fw(&g_fw, sizeof(g_fw)) &&
@@ -564,8 +585,8 @@ static const struct cfg_field CFG_FIELDS[] = {
 	{ "latency.low",      &g_cfg.pad_sticks,       1, 0, 1, CFG_LOW_LATENCY },
 	{ "stick.deadzone.left",  &g_tune.dz_l,    1, 0, 40 },
 	{ "stick.deadzone.right", &g_tune.dz_r,    1, 0, 40 },
-	{ "stick.curve.left",  &g_tune.curve_l,    1, 5, 80 },
-	{ "stick.curve.right", &g_tune.curve_r,    1, 5, 80 },
+	{ "stick.curve.left",  &g_tune.curve_l,    1, 10, 90 },
+	{ "stick.curve.right", &g_tune.curve_r,    1, 10, 90 },
 	{ "stick.snap_ms",    &g_tune.snap_ms,         1, 0, 100 },
 	{ "stick.snap_pct",   &g_tune.snap_pct,        1, 10, 100 },
 	{ "stick.snap_thumb_ms", &g_tune.snap_thumb_ms, 1, 0, 100 },

@@ -123,21 +123,25 @@ one, 16 ms at 60%, and up to *Thumb hold* below *Real move*. Other stick movemen
 
 **Stick deadzone** (Sticks tab). Radial, per stick, 0 to 40%, rescaled so full travel is still reached.
 
-**Stick response curves** (Sticks tab). Per stick, applied after the deadzone. Output is the distance
-from center raised to an exponent, with direction and full travel unchanged. Does not apply to the
-trackpads.
+**Stick response curves** (Sticks tab). Per stick, applied after the deadzone, with direction and full
+travel unchanged. Does not apply to the trackpads. With `x` the distance from center and `b` the output at
+half travel, both 0 to 1:
 
-| Curve | Exponent | Output at half travel |
-|---|---|---|
-| Linear (default) | 1 | 50% |
-| Aggressive | 0.7 | 62% |
-| Relaxed | 1.5 | 35% |
-| Wide | 2 | 25% |
-| Extra Wide | 3 | 13% |
-| Custom | 0.25 to 4 | |
+    y = x / (x + (1/b - 1)(1 - x))
 
-The names follow Steam Input. Valve does not publish its formulas, so the exponents are not Steam's.
-Exponents below 1 amplify drift around center; use a deadzone with them.
+| Curve | Output at half travel |
+|---|---|
+| Linear (default) | 50% |
+| Aggressive | 75% |
+| Relaxed | 35% |
+| Wide | 30% |
+| Extra Wide | 25% |
+| Custom | 10 to 90% |
+
+The presets are Steam Input's. Valve does not publish them; these were measured by recording a Steam
+Controller's raw stick against Steam's virtual Xbox controller, and match to within 1 to 2% of travel. The
+Custom value is not on the same scale as Steam's Custom slider. Curves over 50% amplify drift around center;
+use a deadzone with them.
 
 **Stick viewer** (Sticks tab). Raw and filtered stick positions with a release log. Runs over the input
 spy's wire in play, or over USB in dongle mode or as the Switch 1 Pro Controller. Dongle mode samples about
@@ -437,7 +441,7 @@ how many frames have gone out.
 
 To stop it, tick **Disable** on the Input spy card in `RAUGHT.HTM`: the puck then builds and sends
 nothing, with no reflash. Settings over the wire keep working with it disabled. This firmware needs input-spy
-1.17 or later, for the line speed.
+1.18 or later, for the line speed and the config page it serves.
 
 For smooth motion: OBS draws a Browser source at the rate set in its properties, so for 60 fps tick
 "Use custom frame rate" and set 60 (or run OBS itself at 60). With an FTDI adapter on Windows, set its
