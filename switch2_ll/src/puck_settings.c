@@ -26,6 +26,7 @@ BUILD_ASSERT(sizeof(struct puck_settings) == 44,
 #include "puck_melody.h"
 #include "puck_wake_timing.h"
 #include "puck_input.h"
+#include "puck_spy.h"
 
 struct puck_settings g_cfg;
 struct puck_colors g_col;
@@ -373,8 +374,11 @@ void puck_settings_init(void)
 	printk("cfg: settings loaded (version %u)\n", stored.version);
 }
 
+static volatile bool g_unsaved;
+
 int puck_settings_save(void)
 {
+	g_unsaved = false;
 	g_cfg.version = PUCK_SETTINGS_VERSION;
 	g_col.version = PUCK_COLORS_VERSION;
 	g_fw.version = PUCK_FW_VERSION;
@@ -382,10 +386,29 @@ int puck_settings_save(void)
 	if (switch2_store_save_settings(&g_cfg, sizeof(g_cfg)) ||
 	    switch2_store_save_colors(&g_col, sizeof(g_col)) ||
 	    switch2_store_save_tune(&g_tune, sizeof(g_tune)) ||
-	    switch2_store_save_debug()) {
+	    switch2_store_save_debug() ||
+	    switch2_store_save_fw(&g_fw, sizeof(g_fw))) {
+		g_unsaved = true;
 		return -EIO;
 	}
-	return switch2_store_save_fw(&g_fw, sizeof(g_fw));
+	return 0;
+}
+
+void puck_settings_save_pending(void)
+{
+	if (g_unsaved) {
+		(void)puck_settings_save();
+	}
+}
+
+/* After a command changed settings: save, or in play over the wire, later */
+static int cfg_commit(void)
+{
+	if (puck_spy_is_wire() && !puck_usb_has_dongle()) {
+		g_unsaved = true;
+		return 0;
+	}
+	return puck_settings_save();
 }
 
 void puck_settings_dump(void)
@@ -658,10 +681,10 @@ static void cfg_restore_defaults(void)
 	switch2_store_debug = 0;
 
 	printk("%s\n", CFG_BEGIN);
-	if (puck_settings_save()) {
+	if (cfg_commit()) {
 		printk("error=could not save\n");
 	} else {
-		printk("ok=defaults\n");
+		printk("ok=defaults\nunsaved=%u\n", g_unsaved);
 	}
 	cfg_emit_values();
 	printk("%s\n", CFG_END);
@@ -742,13 +765,13 @@ static void cfg_set(char *args)
 			return;
 		}
 		field_set(f, (uint16_t)v);
-		if (puck_settings_save()) {
+		if (cfg_commit()) {
 			printk("%s\nerror=could not save\n%s\n", CFG_BEGIN,
 			       CFG_END);
 			return;
 		}
-		printk("%s\nok=%s\n%s=%u\n%s\n", CFG_BEGIN, f->key, f->key,
-		       field_get(f), CFG_END);
+		printk("%s\nok=%s\n%s=%u\nunsaved=%u\n%s\n", CFG_BEGIN, f->key,
+		       f->key, field_get(f), g_unsaved, CFG_END);
 		return;
 	}
 
@@ -769,6 +792,7 @@ static void cfg_status(void)
 
 	printk("%s\n", CFG_BEGIN);
 	printk("mode=%s\n", puck_usb_is_pro() ? "pro" : "dongle");
+	printk("unsaved=%u\n", g_unsaved);
 	if (!switch2_store_space(&free, &total)) {
 		printk("store_free=%u\nstore_total=%u\n", (unsigned)free,
 		       (unsigned)total);
@@ -808,6 +832,9 @@ static void cfg_status(void)
  */
 static void cfg_action(const char *what)
 {
+	if (strcmp(what, "factory")) {
+		puck_settings_save_pending();
+	}
 	if (!strcmp(what, "pair")) {
 		if (switch2_store_request_repair()) {
 			printk("%s\nerror=could not arm pairing\n%s\n",
@@ -1006,9 +1033,24 @@ static void cfg_chime(const char *args)
 	}
 }
 
-void puck_settings_command(char *line)
+/* The console and the wire share the static buffers in here. */
+static K_MUTEX_DEFINE(g_cmd_lock);
+
+static void cfg_command(char *line)
 {
-	if (!strcmp(line, "get")) {
+	if (!strcmp(line, "wire")) {
+		/* Cheap to answer: is the wire up? */
+		printk("%s\nwire=1\n%s\n", CFG_BEGIN, CFG_END);
+	} else if (!strcmp(line, "save")) {
+		printk("%s\n%s\n%s\n", CFG_BEGIN, puck_settings_save() ?
+		       "error=could not save" : "ok=saved", CFG_END);
+	} else if (!strcmp(line, "clear")) {
+		/* Start this session's play logs over */
+		puck_input_rev_clear();
+		switch2_usb_lag_clear();
+		rf_link_log_clear();
+		printk("%s\nok=cleared\n%s\n", CFG_BEGIN, CFG_END);
+	} else if (!strcmp(line, "get")) {
 		cfg_emit_all();
 	} else if (!strncmp(line, "chime ", 6)) {
 		cfg_chime(line + 6);
@@ -1064,4 +1106,11 @@ void puck_settings_command(char *line)
 		printk("%s\nerror=unknown command: %s\n%s\n", CFG_BEGIN, line,
 		       CFG_END);
 	}
+}
+
+void puck_settings_command(char *line)
+{
+	k_mutex_lock(&g_cmd_lock, K_FOREVER);
+	cfg_command(line);
+	k_mutex_unlock(&g_cmd_lock);
 }

@@ -118,6 +118,7 @@ void puck_input_snap_stats(uint32_t *held, uint32_t *thumb);
 /* The in-game recorder of reversed stick output: saved, and printed for $rev */
 void puck_input_rev_save(void);
 void puck_input_rev_dump(void);
+void puck_input_rev_clear(void);
 
 /* The stick viewer's feed, every sample since the last call: $sticks */
 void puck_input_sticks_dump(void);

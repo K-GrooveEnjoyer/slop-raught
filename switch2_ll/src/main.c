@@ -1300,6 +1300,7 @@ static void presence_fn(struct k_work *work)
 			switch2_usb_lag_save();
 			puck_input_rev_save();
 			rf_link_log_save();
+			puck_settings_save_pending();
 			if (presence_usb()) {
 				puck_usb_present(false);
 			}

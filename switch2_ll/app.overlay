@@ -129,25 +129,32 @@
 };
 
 /*
- * The input spy's UART (src/puck_spy.c): transmit only, on P0.06, the pin
- * silkscreened "006" (TX / D1) beside the board's GND pins.
+ * The input spy's UART (src/puck_spy.c): out on P0.06, the pin silkscreened
+ * "006" (TX / D1), and in on P0.08, "008" (RX / D0) beside it.
  *
  * The board file puts uart0 on P0.09 and P0.10, which are the NFC antenna
- * pins and only become GPIOs after a UICR write and a reset. P0.06 is an
- * ordinary pin and nothing else in this firmware drives it. RX is disabled
- * outright: nothing is read, so no pin is spent on it and nothing arriving on
- * a wire can reach the firmware.
+ * pins and only become GPIOs after a UICR write and a reset. P0.06 and P0.08
+ * are ordinary pins and nothing else in this firmware uses them. RX is pulled
+ * up, so with no wire on it the line idles.
+ *
+ * 460800, not 921600: the UARTE's nearest rate to that is 2% off, and this
+ * one's is 0.8%.
  */
 &pinctrl {
 	spy_uart_default: spy_uart_default {
 		group1 {
 			psels = <NRF_PSEL(UART_TX, 0, 6)>;
 		};
+		group2 {
+			psels = <NRF_PSEL(UART_RX, 0, 8)>;
+			bias-pull-up;
+		};
 	};
 
 	spy_uart_sleep: spy_uart_sleep {
 		group1 {
-			psels = <NRF_PSEL(UART_TX, 0, 6)>;
+			psels = <NRF_PSEL(UART_TX, 0, 6)>,
+				<NRF_PSEL(UART_RX, 0, 8)>;
 			low-power-enable;
 		};
 	};
@@ -155,9 +162,8 @@
 
 &uart0 {
 	status = "okay";
-	current-speed = <115200>;
+	current-speed = <460800>;
 	pinctrl-0 = <&spy_uart_default>;
 	pinctrl-1 = <&spy_uart_sleep>;
 	pinctrl-names = "default", "sleep";
-	disable-rx;
 };

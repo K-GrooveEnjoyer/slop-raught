@@ -662,6 +662,7 @@ static void type_chord(int slot, uint8_t type)
 		switch2_usb_lag_save();
 		puck_input_rev_save();
 		rf_link_log_save();
+		puck_settings_save_pending();
 	}
 
 	if (!dongle) {
@@ -1200,25 +1201,44 @@ static void link_note(bool answered)
 	g_log.dbm_min = MIN(g_log.dbm_min, g_heard_dbm);
 }
 
+static void link_stamp(struct link_rec *r)
+{
+	r->version = LINK_VERSION;
+	r->channel = RF_SESS_CH;
+	r->low_latency = rf_link_fast() ? 1 : 0;
+	r->s = k_uptime_get_32() / 1000u;
+}
+
+void rf_link_log_clear(void)
+{
+	unsigned int key = irq_lock();
+
+	memset(&g_log, 0, sizeof(g_log));
+	irq_unlock(key);
+}
+
 void rf_link_log_save(void)
 {
 	if (puck_usb_has_dongle() || k_uptime_get_32() < LINK_MIN_MS ||
 	    !g_log.replies) {
 		return;
 	}
-	g_log.version = LINK_VERSION;
-	g_log.channel = RF_SESS_CH;
-	g_log.low_latency = rf_link_fast() ? 1 : 0;
-	g_log.s = k_uptime_get_32() / 1000u;
+	link_stamp(&g_log);
 	(void)switch2_store_save_link(&g_log, sizeof(g_log));
 }
 
-/* $link, in dongle mode, where g_log is unused and free to read into */
+/* $link: this session's if there is one, or the saved one */
 void rf_link_log_dump(void)
 {
 	static struct link_rec r;
+	unsigned int key = irq_lock();
 
-	if (!switch2_store_load_link(&r, sizeof(r)) ||
+	r = g_log;
+	irq_unlock(key);
+	if (r.replies && !puck_usb_has_dongle()) {
+		link_stamp(&r);
+		printk("live=1\n");
+	} else if (!switch2_store_load_link(&r, sizeof(r)) ||
 	    r.version != LINK_VERSION || !r.replies) {
 		return;
 	}

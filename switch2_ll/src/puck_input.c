@@ -137,10 +137,20 @@ static void meter_sample(uint32_t ts, int16_t gx, int16_t gy, int16_t gz)
 	meter_add(&g_session, now, ts, g);
 }
 
-/* The page's live meter runs in dongle mode; in play it is only a log */
+/* The page is reading the sticks or the gyro meter: it asked this recently */
+#define VIEW_MS 1000u
+static uint32_t g_stick_view, g_imu_view;
+
+static inline bool viewed(uint32_t at)
+{
+	return at && k_uptime_get_32() - at < VIEW_MS;
+}
+
+/* The page's live meter, or the log in play */
 static bool meter_wanted(void)
 {
-	return puck_log_on(LOG_GYRO) || puck_usb_has_dongle();
+	return puck_log_on(LOG_GYRO) || puck_usb_has_dongle() ||
+	       viewed(g_imu_view);
 }
 
 static void meter_count_report(void)
@@ -166,6 +176,8 @@ void puck_input_meter_dump(void)
 	unsigned int key = irq_lock();
 	struct meter m = g_meter;
 	uint32_t now = k_uptime_get_32();
+
+	g_imu_view = now | 1u;
 
 	memset(&g_meter, 0, sizeof(g_meter));
 	g_meter.since = now;
@@ -195,7 +207,8 @@ void puck_input_meter_save(uint8_t type)
 	irq_unlock(key);
 
 	r.ms = r.m.samples ? r.m.last_ms - r.m.since : 0;
-	if (r.ms < METER_MIN_MS) {
+	/* With the log off it only holds what the page looked at */
+	if (r.ms < METER_MIN_MS || !puck_log_on(LOG_GYRO)) {
 		return;
 	}
 	(void)switch2_store_save_meter(&r, sizeof(r));
@@ -483,6 +496,7 @@ void puck_input_sticks_dump(void)
 			g_stick_read;
 	uint32_t h, t;
 
+	g_stick_view = k_uptime_get_32() | 1u;
 	for (uint32_t i = from; i != have; i++) {
 		const struct stick_sample *e = &g_stick[i % STICK_HIST];
 
@@ -733,6 +747,8 @@ static void rev_watch(int k, const struct stick_sample *p, uint32_t now)
 	}
 }
 
+static void rev_stamp(void);
+
 void puck_input_rev_save(void)
 {
 	/* A boot of a few seconds, or dongle mode, would replace the session */
@@ -740,6 +756,12 @@ void puck_input_rev_save(void)
 	    !g_rev.releases) {
 		return;
 	}
+	rev_stamp();
+	(void)switch2_store_save_rev(&g_rev, sizeof(g_rev));
+}
+
+static void rev_stamp(void)
+{
 	g_rev.version = REV_VERSION;
 	g_rev.low_latency = rf_link_fast() ? 1 : 0;
 	g_rev.snap_ms = g_tune.snap_ms;
@@ -748,11 +770,23 @@ void puck_input_rev_save(void)
 	g_rev.dz_l = g_tune.dz_l;
 	g_rev.dz_r = g_tune.dz_r;
 	g_rev.s = k_uptime_get_32() / 1000u;
-	(void)switch2_store_save_rev(&g_rev, sizeof(g_rev));
 }
 
-static void rev_print(const struct rev_event *e, char kind)
+void puck_input_rev_clear(void)
 {
+	unsigned int key = irq_lock();
+
+	memset(&g_rev, 0, sizeof(g_rev));
+	irq_unlock(key);
+}
+
+static void rev_print(const struct rev_event *from, char kind)
+{
+	unsigned int key = irq_lock();
+	struct rev_event copy = *from;	/* the next one may land on it */
+	const struct rev_event *e = &copy;
+
+	irq_unlock(key);
 	printk("note=%c %c %u %u %d %d", kind, e->stick ? 'R' : 'L', e->peak,
 	       e->ms, e->dx, e->dy);
 	for (int j = 0; j < REV_SAMPLES; j++) {
@@ -762,13 +796,15 @@ static void rev_print(const struct rev_event *e, char kind)
 	printk("\n");
 }
 
-/* $rev: the saved session, a note= line each, oldest first. Only in dongle
- * mode, so g_rev itself is free to read it into.
+/* $rev: a note= line each, oldest first. In dongle mode the saved session,
+ * read into g_rev itself, which is free there; in play, this one.
  */
 void puck_input_rev_dump(void)
 {
-	if (!puck_usb_has_dongle() ||
-	    !switch2_store_load_rev(&g_rev, sizeof(g_rev)) ||
+	if (!puck_usb_has_dongle()) {
+		rev_stamp();
+		printk("live=1\n");
+	} else if (!switch2_store_load_rev(&g_rev, sizeof(g_rev)) ||
 	    g_rev.version != REV_VERSION) {
 		return;
 	}
@@ -787,12 +823,12 @@ void puck_input_rev_dump(void)
 	}
 }
 
-/* The stick history is for the viewer, in dongle mode, and the recorder. In
- * play with the recorder off nothing reads it, so nothing is kept.
+/* The stick history is for the viewer and the recorder. With neither running
+ * nothing reads it, so nothing is kept.
  */
 static inline bool sticks_wanted(void)
 {
-	return g_tune.record || puck_usb_has_dongle();
+	return g_tune.record || puck_usb_has_dongle() || viewed(g_stick_view);
 }
 
 bool puck_input_update(int slot, const uint8_t *rep, int len)
@@ -838,7 +874,7 @@ bool puck_input_update(int slot, const uint8_t *rep, int len)
 			e->out[0] = in->lx; e->out[1] = in->ly;
 			e->out[2] = in->rx; e->out[3] = in->ry;
 			g_stick_n++;
-			if (!puck_usb_has_dongle()) {
+			if (g_tune.record && !puck_usb_has_dongle()) {
 				rev_watch(0, e, now);
 				rev_watch(1, e, now);
 			}

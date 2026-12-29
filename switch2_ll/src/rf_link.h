@@ -98,6 +98,7 @@ bool rf_link_fresh_us(uint32_t *us);
 /* The link log: saved with the session's other records, and printed for $link */
 void rf_link_log_save(void);
 void rf_link_log_dump(void);
+void rf_link_log_clear(void);
 
 #endif /* RF_LINK_H */
 

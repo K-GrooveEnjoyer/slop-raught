@@ -10,6 +10,8 @@
 2. The parser: frames survive being split across reads, noise between frames,
    a corrupted frame, and a false header inside a payload.
 3. The decoder: every button bit, the grip flags, stick signs and triggers.
+4. The wire: the firmware's own command check and reply packets, compiled the
+   same way, against spy_server's.
 """
 import random
 import re
@@ -17,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -74,6 +77,58 @@ def test_parser():
     assert got == good + [frame(seq=200)], f"got {len(got)} of {len(good) + 1} frames"
     assert bytes(bad) not in got, "corrupted frame accepted"
     return f"{len(got)} of {len(good) + 1} frames through noise, splits and one corrupt frame ({p.bad} resyncs)"
+
+
+def test_wire(c_file):
+    said = []
+    wire = S.Wire()
+    p = S.Parser(lambda seq, t: said.append((seq, t)))
+    pack = lambda seq, t: (b"\xA5\x5C" + bytes([len(t), seq]) + t +
+                           S.crc16(bytes([len(t), seq]) + t).to_bytes(2, "little"))
+    # packets and frames mixed, one packet corrupted, arriving a few bytes at a time
+    bad = bytearray(pack(3, b"lost\n")); bad[5] ^= 1
+    stream = (pack(1, b"<<<CFG\n") + frame(seq=1) + pack(2, b"x" * 64) + bytes(bad) +
+              b"\xA5\x5C\xFF" + frame(seq=2, sticks=(0x5CA5, 0x5AA5, 0, 0)) + pack(4, b"CFG>>>\n"))
+    got = [f for i in range(0, len(stream), 5) for f in p.feed(stream[i:i + 5])]
+    assert [f[20] for f in got] == [1, 2], got
+    assert said == [(1, b"<<<CFG\n"), (2, b"x" * 64), (4, b"CFG>>>\n")], said
+
+    # the reply loop, against a puck that loses the first line it is sent
+    sent = []
+    def puck(line):
+        sent.append(line)
+        if len(sent) == 2:
+            for i, t in enumerate([b"<<<CFG\n", b"a=1\n", b"CFG>>>\n"]):
+                threading.Timer(0.01 * (i + 1), wire.on_text, (i, t)).start()
+    wire.write = puck
+    assert wire.command("get") == "\na=1\n" and len(sent) == 2 and sent[0] == S.Wire.line("get")
+    wire.write = lambda line: (wire.on_text(0, b"<<<CFG\n"), wire.on_text(2, b"CFG>>>\n"))
+    for cmd, why in (("get", "lost"), ("a\nb", "not a command")):
+        try:
+            wire.command(cmd); assert False, cmd
+        except S.WireError as e:
+            assert why in str(e), e
+
+    cc = shutil.which("cc") or shutil.which("gcc")
+    if not (c_file and c_file.exists() and cc):
+        return "python only"
+    src = c_file.read_text()
+    cut = lambda sig: re.search(sig + r".*?\n}\n", src, re.S).group(0)
+    prog = ("#include <stdint.h>\n#include <stdio.h>\n#include <string.h>\n#include <stdbool.h>\n" +
+            cut(r"static uint16_t crc16\(") + cut(r"static bool wire_check\(") + cut(r"static int wire_packet\(") +
+            "int main(void){static char l[2000];static uint8_t p[80];uint8_t s=0;while(fgets(l,2000,stdin)){"
+            "l[strcspn(l,\"\\n\")]=0;if(wire_check(l+1)){int n=strlen(l+1);"
+            "for(int i=0;i<n;i+=64){int k=n-i<64?n-i:64;fwrite(p,1,wire_packet(p,(uint8_t*)l+1+i,k,s++),stdout);}}}}")
+    cmds = ["get", "set stick.snap_ms 60", "chime wake set " + "2000:2000:4:2000:1000:255:2:2000:-24 " * 32, "a*b"]
+    lines = [S.Wire.line(c) for c in cmds]
+    junk = [lines[0].replace(b"get", b"geT"), b"$get\n", b"$get*\n", b"$get*12345\n", b"$*zzzz\n", b"$\n"]
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "t.c").write_text(prog)
+        subprocess.run([cc, "-o", f"{d}/t", f"{d}/t.c"], check=True)
+        out = subprocess.run([f"{d}/t"], input=b"".join(lines + junk), capture_output=True, check=True).stdout
+    said.clear()
+    assert not list(p.feed(out)) and b"".join(t for _, t in said).decode() == "".join(cmds)
+    return "firmware takes good commands and drops bad ones; replies survive frames, loss and corruption"
 
 
 def test_decode():
@@ -139,6 +194,6 @@ if __name__ == "__main__":
     default = Path(__file__).resolve().parents[2] / "switch2_ll" / "src" / "puck_spy.c"
     c_file = Path(sys.argv[1]) if len(sys.argv) > 1 else default
     for name, fn in [("crc", lambda: test_crc(c_file)), ("parser", test_parser),
-                     ("decode", test_decode), ("log", test_hub_log), ("port", test_pick_port),
+                     ("wire", lambda: test_wire(c_file)), ("decode", test_decode), ("log", test_hub_log), ("port", test_pick_port),
                      ("skins", test_skin_files)]:
         print(f"ok  {name}: {fn()}")

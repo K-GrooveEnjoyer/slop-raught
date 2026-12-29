@@ -103,7 +103,7 @@ when the console read it, one session each on one unit (42 s off, 137 s on):
 Age counts from the puck receiving the input. Latency inside the controller, the console and the display
 is not included. The two sessions were on different RF channels.
 
-**Stick snap-back filter** (Controls tab). A released stick springs through center. Measured on one
+**Stick snap-back filter** (Sticks tab). A released stick springs through center. Measured on one
 controller, the overshoot reached 73 to 79% the other way and was back through center within 16 ms. After a
 release the filter holds the output at center until one of:
 
@@ -121,9 +121,9 @@ release the filter holds the output at center until one of:
 The cost is delay on a reversal through center, in simulation at 4 ms per report: about 12 ms for a full
 one, 16 ms at 60%, and up to *Thumb hold* below *Real move*. Other stick movement is not delayed.
 
-**Stick deadzone** (Controls tab). Radial, per stick, 0 to 40%, rescaled so full travel is still reached.
+**Stick deadzone** (Sticks tab). Radial, per stick, 0 to 40%, rescaled so full travel is still reached.
 
-**Stick response curves** (Controls tab). Per stick, applied after the deadzone. Output is the distance
+**Stick response curves** (Sticks tab). Per stick, applied after the deadzone. Output is the distance
 from center raised to an exponent, with direction and full travel unchanged. Does not apply to the
 trackpads.
 
@@ -139,15 +139,21 @@ trackpads.
 The names follow Steam Input. Valve does not publish its formulas, so the exponents are not Steam's.
 Exponents below 1 amplify drift around center; use a deadzone with them.
 
-**Stick viewer** (Controls tab). Raw and filtered stick positions with a release log. Needs the serial
-port, so dongle mode or the Switch 1 Pro Controller. Dongle mode samples about every 11 ms and
-under-reads the peak of a bounce.
+**Stick viewer** (Sticks tab). Raw and filtered stick positions with a release log. Runs over the input
+spy's wire in play, or over USB in dongle mode or as the Switch 1 Pro Controller. Dongle mode samples about
+every 11 ms and under-reads the peak of a bounce; in play with low latency on it is every 4 ms.
 
 **Mapping.** GL and GR are available as targets for the back paddles and QAM. Trackpads as sticks is set
 per side.
 
 **Input spy.** Mapped input state out of pin 006 as UART frames, with an OBS overlay in `tools/input-spy`.
 See "Input overlay for OBS" under [Setting up](#setting-up).
+
+**Settings in play.** With a second wire on the same adapter, the config page works while the puck is on
+the console, in every controller type: all settings, the stick viewer, the gyro meter, and the play logs of
+the session in progress. Changes apply as a slider moves. They are written to flash by **Save to puck**, by a
+restart from the page, or when the controller turns off, so a flash write cannot stall play. See "Settings
+over the wire" under [Setting up](#setting-up).
 
 **Play logs** (Debug tab). Latency, radio link, wrong-way stick output and gyro meter. Each has its own
 switch, all off by default, including the gyro meter's session, which upstream always saves. Saved when the controller turns off or changes type, never during play.
@@ -387,7 +393,17 @@ Wiring, two wires:
     puck pin 006 (TX / D1)  ->  adapter RX
     puck GND                ->  adapter GND
 
-Leave the adapter's TX and its 3.3 V / 5 V pin unconnected. The puck only transmits, 115200 8N1.
+Leave the adapter's 3.3 V / 5 V pin unconnected. The line runs at 460800 8N1 (115200 up to
+`v0.2.2-fork.2`; the PC side finds either).
+
+**Settings over the wire.** Optional, a third wire:
+
+    puck pin 008 (RX / D0)  <-  adapter TX, through 470 ohm to 1 k
+
+The adapter must use **3.3 V signals**. Many FT232 boards have a 3.3 V / 5 V jumper; 5 V on this pin can
+destroy the puck. The resistor limits the current into the puck when the PC is on and the console is not.
+Then, with `spy_server.py` running, open `http://127.0.0.1:8777/config` in a browser. The overlay keeps
+working at the same time. Commands and replies carry a CRC, and the page is reachable only from the same PC.
 
 On the PC, with Python 3.8 or later. On Windows, double-click `tools/input-spy/start_overlay.bat`,
 which installs pyserial if it is missing and finds the adapter itself. Anywhere else:
@@ -420,8 +436,8 @@ are not sent. Console key `s` on the puck's serial console reports whether the s
 how many frames have gone out.
 
 To stop it, tick **Disable** on the Input spy card in `RAUGHT.HTM`: the puck then builds and sends
-nothing, with no reflash. Firmware from this fork needs input-spy 1.15 or later, since an idle puck sends
-a frame every 2 s and older versions report it disconnected after 1 s.
+nothing, with no reflash. Settings over the wire keep working with it disabled. This firmware needs input-spy
+1.17 or later, for the line speed.
 
 For smooth motion: OBS draws a Browser source at the rate set in its properties, so for 60 fps tick
 "Use custom frame rate" and set 60 (or run OBS itself at 60). With an FTDI adapter on Windows, set its

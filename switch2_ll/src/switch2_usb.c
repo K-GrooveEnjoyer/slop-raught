@@ -1267,7 +1267,17 @@ void switch2_usb_lag_save(void)
 	}
 }
 
-/* $lag, for the config page: on.* and off.*, us and counts */
+void switch2_usb_lag_clear(void)
+{
+	unsigned int key = irq_lock();
+
+	memset(g_lag, 0, sizeof(g_lag));
+	irq_unlock(key);
+}
+
+/* $lag, for the config page: on.* and off.*, us and counts. This session's
+ * where there is one, or the saved one.
+ */
 void switch2_usb_lag_dump(void)
 {
 	static const char *const name[2] = { "off", "on" };
@@ -1275,8 +1285,13 @@ void switch2_usb_lag_dump(void)
 	for (int i = 0; i < 2; i++) {
 		struct lag_rec r;
 		uint32_t seen = 0, p99 = 0;
+		unsigned int key = irq_lock();
 
-		if (!switch2_store_load_lag(i, &r, sizeof(r)) ||
+		r = g_lag[i];
+		irq_unlock(key);
+		if (r.n) {
+			printk("%s.live=1\n", name[i]);
+		} else if (!switch2_store_load_lag(i, &r, sizeof(r)) ||
 		    r.version != LAG_VERSION || !r.n) {
 			continue;
 		}

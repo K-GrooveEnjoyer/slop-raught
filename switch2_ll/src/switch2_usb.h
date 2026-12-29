@@ -92,5 +92,6 @@ void switch2_usb_lag_poll(bool answered);
 void switch2_usb_lag_fresh(void);
 void switch2_usb_lag_save(void);
 void switch2_usb_lag_dump(void);
+void switch2_usb_lag_clear(void);
 
 #endif /* SWITCH2_USB_H */

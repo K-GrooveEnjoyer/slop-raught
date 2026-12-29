@@ -282,6 +282,14 @@ void puck_settings_init(void);
 /* Persist g_cfg. Returns 0 on success. */
 int puck_settings_save(void);
 
+/*
+ * A setting changed over the input spy's wire in play is only applied: a
+ * flash write can hold everything up for tens of ms. It is saved by $save,
+ * by an action that restarts the puck, or here, called when the controller
+ * turns off or changes type.
+ */
+void puck_settings_save_pending(void);
+
 /* Restore every field to its shipped default (does not save). */
 void puck_settings_defaults(struct puck_settings *s);
 
