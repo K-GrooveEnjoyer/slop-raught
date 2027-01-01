@@ -575,9 +575,11 @@
       <p class="hint stk-key hide" id="snap-note">Real move is not used while Window is under
         20 ms: the window is over before a move has been held that long.</p>
       <p class="why">Auto-tune times your sticks' own bounce. Flick each stick to its edge
-        and let it snap back, ten times each, in different directions. It sets Window and
-        Thumb hold to the longest a bounce took to come to rest, plus one report. The
-        deadzone is not used or changed.</p>
+        and let it snap back, ten times each, in different directions. The filter is off
+        while it runs. It times how long the bounce stays over 5% in what the console gets,
+        after your deadzone and response curve, and sets Window and Thumb hold to the
+        longest, plus one report. Run it again after changing the curve. No other setting
+        is changed.</p>
       <div class="actions">
         <button type="button" id="snap-tune">Auto-tune</button>
         <button type="button" id="snap-done" class="hide">Finish now</button>
@@ -3514,6 +3516,7 @@
           if (far > r.over) { r.over = far; r.overMs = e.ms - r.ms; }
           const ofar = -(ox * r.px + oy * r.py);
           r.leak = Math.max(r.leak, ofar);
+          if (ofar > TUNE_SEEN) { r.oseen = e.ms - r.ms; }
           if (!(e.touch & (1 << k)) && r.off === null) { r.off = e.ms - r.ms; }
           if (m > STK_REST) { r.settle = e.ms - r.ms; }
           r.last = m;
@@ -3528,7 +3531,7 @@
         if (m < STK_MID || dot < 0) {
           if (e.ms - o.ms <= STK_REL_MS) {
             stkRel[k] = { stick: k, ms: e.ms, px: o.px, py: o.py, over: Math.max(0, -dot),
-                          overMs: 0, leak: 0, off: e.touch & (1 << k) ? null : 0,
+                          overMs: 0, leak: 0, oseen: 0, off: e.touch & (1 << k) ? null : 0,
                           settle: m > STK_REST ? 0 : -1, last: m };
             stkLast = k;
           }
@@ -3561,13 +3564,20 @@
 
   /* --- snap-back auto-tune ----------------------------------------------------
    *
-   * From the viewer's own releases: how long after a release the raw stick was
-   * last outside STK_REST. The filter arms at the same sample the release is
-   * found at, so that time is the window a bounce needs. One report is added,
-   * the spacing of the samples themselves, since the stick came to rest
-   * somewhere between two of them. The deadzone plays no part.
+   * From the viewer's own releases, with the filter off for the run (Window 0,
+   * which applies at once): how long after a release the stick's OUTPUT, the value
+   * the console gets after the deadzone and response curve, was last more than
+   * TUNE_SEEN past the middle on the far side. The filter arms at the same sample
+   * the release is found at, so that time is the window a bounce needs. One report
+   * is added, the spacing of the samples, since the bounce ended somewhere between
+   * two of them.
+   *
+   * It was the raw stick within STK_REST on either side, which times the whole
+   * ring-down: about three times longer than a curve that flattens the middle
+   * needs. No setting but Window and Thumb hold is changed.
    */
   const TUNE_FLICKS = 10;
+  const TUNE_SEEN = 0.05;	/* far-side output under this is not a bounce worth holding */
   let tune = null;
   function tuneStep() {
     const ts = stkHist.slice(-200).map(e => e.ms), d = [];
@@ -3580,7 +3590,7 @@
     /* A flick that bounced and then came to rest. One the thumb caught, or that
        was pushed again inside the look, says nothing about the bounce. */
     if (r.over < 0.05 || r.last > STK_REST || r.settle < 0 || r.settle > 60) { tuneShow(); return; }
-    tune.t[r.stick].push(r.settle);
+    tune.t[r.stick].push(r.oseen);
     tuneShow();
     if (tune.t[0].length >= TUNE_FLICKS && tune.t[1].length >= TUNE_FLICKS) { tuneEnd(); }
   }
@@ -3598,27 +3608,34 @@
     if (!t) { return; }
     const all = t.t[0].concat(t.t[1]);
     if (all.length < 3) {
+      setNum('stick.snap_ms', t.was[0]);
       tuneShow('Not enough bounces to go on: ' + all.length + '. Nothing was changed.');
       return;
     }
     const step = tuneStep();
-    const was = [numOf('stick.snap_ms').value, numOf('stick.snap_thumb_ms').value];
-    const ms = Math.min(100, Math.max(8, Math.ceil(Math.max(...all) + step)));
-    const line = (n, a) => a.length ? n + ' ' + a.length + ' bounces, at rest after ' +
-      Math.min(...a) + ' to ' + Math.max(...a) + ' ms' : n + ' none';
+    const was = t.was;
+    const worst = Math.max(...all);
+    const ms = worst ? Math.min(100, Math.max(8, Math.ceil(worst + step))) : 0;
+    const line = (n, a) => a.length ? n + ' ' + a.length + ' bounces, over ' +
+      (TUNE_SEEN * 100) + '% output for ' + Math.min(...a) + ' to ' + Math.max(...a) + ' ms' : n + ' none';
     setNum('stick.snap_ms', ms);
-    setNum('stick.snap_thumb_ms', ms);
+    if (ms) { setNum('stick.snap_thumb_ms', ms); }
     snapShow();
     tuneShow(line('Left ', t.t[0]) + '\n' + line('Right', t.t[1]) + '\n' +
       'Samples ' + step + ' ms apart' + (step > 6 ? ', which is coarse: over the input spy\'s wire with low\n' +
       'latency on they are 4 ms apart, and the result is closer' : '') + '\n\n' +
-      'Window and Thumb hold set to ' + ms + ' ms. They were ' + was[0] + ' and ' + was[1] + '.');
+      (ms ? 'Window and Thumb hold set to ' + ms + ' ms. They were ' + was[0] + ' and ' + was[1] + '.'
+          : 'No bounce reached ' + (TUNE_SEEN * 100) + '% output with this deadzone and curve. Window set to 0 (off); it was ' + was[0] + '.'));
   }
   $('#snap-tune').onclick = async () => {
     if (!writer) { return; }
-    if (tune) { tune = null; tuneEnd(); $('#snap-out').classList.add('hide'); return; }
+    if (tune) {				/* cancelled: the window goes back as it was */
+      setNum('stick.snap_ms', tune.was[0]);
+      tune = null; tuneEnd(); $('#snap-out').classList.add('hide'); return;
+    }
     if (!stkTimer) { await $('#stk-run').onclick(); }
-    tune = { t: [[], []] };
+    tune = { t: [[], []], was: [numOf('stick.snap_ms').value, numOf('stick.snap_thumb_ms').value] };
+    setNum('stick.snap_ms', 0);		/* the output has to show the bounce to time it */
     $('#snap-tune').textContent = 'Cancel';
     $('#snap-done').classList.remove('hide');
     tuneShow();
@@ -3713,6 +3730,14 @@
     }
   };
   function stkStop() {
+    if (tune) {				/* an auto-tune cut short: the window goes back as it was */
+      const was = tune.was[0];
+      tune = null;
+      setNum('stick.snap_ms', was);
+      $('#snap-tune').textContent = 'Auto-tune';
+      $('#snap-done').classList.add('hide');
+      $('#snap-out').classList.add('hide');
+    }
     clearInterval(stkTimer); stkTimer = null;
     $('#stk-run').textContent = 'Start';
   }

@@ -122,8 +122,10 @@ The cost is delay on a reversal through center, in simulation at 4 ms per report
 one, 16 ms at 60%, and up to *Thumb hold* below *Real move*. Other stick movement is not delayed.
 
 *Real move* is not used while *Window* is under 20 ms; the page disables it. **Auto-tune** measures the
-sticks in hand: flick each ten times, and it sets *Window* and *Thumb hold* to the longest a bounce took to
-come to rest within 4% of center, plus one report. It does not use or change the deadzone. On the unit
+sticks in hand: flick each ten times, with the filter off for the run, and it sets *Window* and *Thumb hold*
+to the longest the output stayed more than 5% past center on the far side, plus one report. The output is
+what the console gets, after the deadzone and response curve, so run it again after changing the curve.
+(Through fork.5 it timed the raw stick coming to rest within 4%, which gave about three times the window.) On the unit
 tested, Window 15 and Thumb hold 10 with the Relaxed curve let one bounce in a run of flicks through.
 
 **Stick deadzone** (Sticks tab). Radial, per stick, 0 to 40%, rescaled so full travel is still reached.
