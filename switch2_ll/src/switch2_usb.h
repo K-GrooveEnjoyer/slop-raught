@@ -90,6 +90,11 @@ bool switch2_motion_left_samples(int16_t a[3][3], int16_t g[3][3]);
  */
 void switch2_usb_lag_poll(bool answered);
 void switch2_usb_lag_fresh(void);
+
+/* True once per report collected, with how long it had waited for the console
+ * since being handed to USB, in us.
+ */
+bool switch2_usb_sync_wait(uint32_t *wait_us);
 void switch2_usb_lag_save(void);
 void switch2_usb_lag_dump(void);
 void switch2_usb_lag_clear(void);

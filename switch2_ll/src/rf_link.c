@@ -40,6 +40,7 @@
 #include "puck_input.h"
 #include "switch2_gatt.h"
 #include "switch_pro_usb.h"
+#include "switch_pro.h"
 #include "switch2_usb.h"
 #include "puck_trace.h"
 #include "switch2_store.h"
@@ -697,6 +698,112 @@ static void type_chord(int slot, uint8_t type)
 }
 
 
+/*
+ * THE PROFILE CHORD, only with TUNE_PROFILE_KEYS (profile.hotkey) set: all
+ * four back paddles and one d-pad direction, with nothing else pressed, held
+ * PROFILE_HOLD_MS. Up, right, down and left pick
+ * profiles 1 to 4, and the controller beeps that many times. No restart: the
+ * settings change where they are. The paddles hide the d-pad from the console
+ * while held (switch_pro_buttons()).
+ */
+#define PROFILE_HOLD_MS 400u
+
+static void profile_chime(int slot, int beeps)
+{
+	static struct puck_chime c;	/* too big for this thread's stack */
+
+	memset(&c, 0, sizeof(c));
+	c.version = PUCK_CHIME_VERSION;
+	c.count = (uint8_t)beeps;
+	for (int i = 0; i < beeps; i++) {
+		c.notes[i].hz = 880;
+		c.notes[i].ms = 70;
+		c.notes[i].wait = 150;
+		c.notes[i].haptic = PUCK_CHIME_CHANNEL_DEFAULT;
+	}
+	(void)puck_melody_play(slot, &c, puck_chime_gain(), NULL);
+}
+
+static void profile_chord(int slot, uint32_t b)
+{
+	static const uint32_t DIR[PUCK_PROFILES] = {
+		TB_DUP, TB_DRT, TB_DDN, TB_DLF,
+	};
+	static uint32_t held_keys[PUCK_HID_SLOTS];
+	static uint32_t held_ms[PUCK_HID_SLOTS];
+	static bool fired[PUCK_HID_SLOTS];
+	const uint32_t keys = b & TB_KEYS;
+	const uint32_t now = k_uptime_get_32();
+	int pick = -1;
+
+	if (!(g_tune.flags & TUNE_PROFILE_KEYS)) {
+		return;
+	}
+	for (int i = 0; i < PUCK_PROFILES; i++) {
+		if (keys == (CHORD_BACK4 | DIR[i])) {
+			pick = i;
+		}
+	}
+	if (pick < 0 || keys != held_keys[slot]) {
+		held_keys[slot] = keys;
+		held_ms[slot] = now;
+		fired[slot] = false;
+		return;
+	}
+	if (fired[slot] || now - held_ms[slot] < PROFILE_HOLD_MS) {
+		return;
+	}
+	fired[slot] = true;
+	if (puck_settings_profile_pick((uint8_t)pick) == 0) {
+		printk("rf: slot%d profile chord: profile %d\n", slot, pick + 1);
+		profile_chime(slot, pick + 1);
+	}
+}
+
+/*
+ * AUTO POWER-OFF, g_tune.idle_min. The controller is turned off once it has
+ * been put down and untouched for that many minutes: its grip sensors clear,
+ * and no button, touch sensor, trigger or stick changing. Held, it is never
+ * turned off, however long nothing is pressed.
+ */
+#define IDLE_STICK 3000		/* about 9% of travel */
+
+static void idle_check(int slot, uint32_t b, const uint8_t *rep)
+{
+	static uint32_t prev_b[PUCK_HID_SLOTS];
+	static int16_t ref[PUCK_HID_SLOTS][6];
+	static uint32_t since[PUCK_HID_SLOTS];
+	const uint32_t now = k_uptime_get_32();
+	/* Named bits only: what the rest of the word does is not known */
+	const uint32_t seen = b & (TB_KEYS | TB_LSTICKT | TB_RSTICKT |
+				   TB_LPADT | TB_RPADT);
+	bool active = (b & TB_GRIP) || seen != prev_b[slot] || !since[slot];
+
+	prev_b[slot] = seen;
+	/* The two triggers, then the four stick axes */
+	for (int i = 0; i < 6; i++) {
+		int16_t v = (int16_t)(rep[4 + 2 * i + 2] |
+				      (rep[5 + 2 * i + 2] << 8));
+
+		if (v - ref[slot][i] > IDLE_STICK ||
+		    ref[slot][i] - v > IDLE_STICK) {
+			ref[slot][i] = v;
+			active = true;
+		}
+	}
+	if (active || !g_tune.idle_min) {
+		since[slot] = now | 1u;
+		return;
+	}
+	if (now - since[slot] >= (uint32_t)g_tune.idle_min * 60000u) {
+		printk("rf: slot%d put down for %u min: powering it off\n",
+		       slot, g_tune.idle_min);
+		since[slot] = now | 1u;
+		rf_queue_power_off(slot);
+		puck_hid_note_power_off(slot);
+	}
+}
+
 static void chord_check(int slot, const uint8_t *rep)
 {
 	uint32_t b = buttons_of(rep);
@@ -778,6 +885,9 @@ static void chord_check(int slot, const uint8_t *rep)
 		type_chord(slot, pick);
 	}
 
+	profile_chord(slot, b);
+	idle_check(slot, b, rep);
+
 	/*
 	 * The dual test: a press on the left Joy-Con's half (the d-pad, LB,
 	 * LT, Menu as Minus, the left stick click) brings it back if it is
@@ -823,6 +933,65 @@ bool rf_link_fresh_us(uint32_t *us)
 	return g_fresh_any;
 }
 
+/*
+ * THE CONTROLLER'S BATTERY. Report 0x43, 14 bytes, in the same type-6 TLV as
+ * the input reports (layout from SDL's controller_structs.h,
+ * TritonBatteryStatus_t): [0] charge state (1 discharging, 2 charging,
+ * 4 charged), [1] level in percent, [2..3] battery millivolts, little-endian.
+ * Kept for slot 0 only, which is the controller the console sees.
+ *
+ * g_seen lists every (TLV type, report id) pair slot 0 has sent since boot,
+ * so a controller firmware that reports the battery some other way shows up
+ * in the status instead of as a silent "not reported".
+ */
+static struct {
+	bool have;
+	uint8_t state, level;
+	uint16_t mv;
+	int64_t at_ms;
+} g_batt;
+static struct { uint8_t type, id; } g_seen[8];
+static uint8_t g_seen_n;
+
+static void seen_note(uint8_t type, uint8_t id)
+{
+	for (uint8_t i = 0; i < g_seen_n; i++) {
+		if (g_seen[i].type == type && g_seen[i].id == id) {
+			return;
+		}
+	}
+	if (g_seen_n < ARRAY_SIZE(g_seen)) {
+		g_seen[g_seen_n].type = type;
+		g_seen[g_seen_n].id = id;
+		g_seen_n++;
+	}
+}
+
+bool rf_link_battery(uint8_t *level, uint8_t *state, uint16_t *mv)
+{
+	if (!g_batt.have || !rf_link_slot_conn(0)) {
+		return false;
+	}
+	*level = g_batt.level;
+	*state = g_batt.state;
+	*mv = g_batt.mv;
+	return true;
+}
+
+void rf_link_status_battery(void)
+{
+	if (g_batt.have && rf_link_slot_conn(0)) {
+		printk("battery=%u\nbattery_state=%u\nbattery_mv=%u\nbattery_age=%u\n",
+		       g_batt.level, g_batt.state, g_batt.mv,
+		       (unsigned)((k_uptime_get() - g_batt.at_ms) / 1000));
+	}
+	printk("reports=");
+	for (uint8_t i = 0; i < g_seen_n; i++) {
+		printk("%s%u:%02x", i ? " " : "", g_seen[i].type, g_seen[i].id);
+	}
+	printk("\n");
+}
+
 static void rf_decode_f1(int slot, uint8_t rxlen)
 {
 	int idx = 3;
@@ -834,6 +1003,20 @@ static void rf_decode_f1(int slot, uint8_t rxlen)
 
 		if (tlen == 0) {
 			break;
+		}
+
+		if (slot == 0 && tlen >= 1 &&
+		    (size_t)(idx + 2) + tlen <= sizeof(rfrx)) {
+			seen_note(ttype, rfrx[idx + 2]);
+			if (ttype == 6 && tlen >= 5 && rfrx[idx + 2] == 0x43) {
+				const uint8_t *b = &rfrx[idx + 3];
+
+				g_batt.state = b[0];
+				g_batt.level = MIN(b[1], 100);
+				g_batt.mv = (uint16_t)(b[2] | (b[3] << 8));
+				g_batt.at_ms = k_uptime_get();
+				g_batt.have = true;
+			}
 		}
 
 		/* Only a report that fits ENTIRELY inside rfrx: a short or
@@ -875,6 +1058,13 @@ static void rf_decode_f1(int slot, uint8_t rxlen)
 				} else {
 					g_motion_short++;
 					g_short_len = (uint8_t)got;
+				}
+			}
+			if (slot == 0) {
+				struct puck_input in;
+
+				if (puck_input_get(0, &in)) {
+					switch_pro_track(&in);
 				}
 			}
 
@@ -1591,9 +1781,163 @@ bool rf_link_pass_sends(void)
 	return rf_link_fast() && puck_usb_is_pro2() && !g_shared;
 }
 
+/*
+ * THE CHANNEL SCAN, $scan. How loud each channel is with nobody talking to
+ * this puck: the session channel is picked by hand (rf.channel), and a busy
+ * one costs replies.
+ *
+ * Done a slice at a time after a pass, in the time the pass leaves, so the
+ * controller stays connected throughout. Each slice listens on one channel
+ * for SCAN_SLICE_US and reads the signal strength over and over; the
+ * channels go round SCAN_ROUNDS times, so each is heard at SCAN_ROUNDS
+ * moments spread over the whole scan rather than once. Wi-Fi comes in bursts,
+ * and one look at a channel mostly misses them.
+ *
+ * Per channel, the loudest reading and the share of readings over
+ * SCAN_BUSY_DBM.
+ */
+#define SCAN_CH_MIN	2
+#define SCAN_CH_MAX	80
+#define SCAN_CHANNELS	(SCAN_CH_MAX - SCAN_CH_MIN + 1)
+#define SCAN_ROUNDS	16
+#define SCAN_SLICE_US	1000u
+#define SCAN_BUSY_DBM	(-80)
+
+static struct {
+	volatile uint8_t state;		/* 0 never run, 1 running, 2 done */
+	uint8_t ch;
+	uint8_t round;
+	int8_t peak[SCAN_CHANNELS];
+	uint16_t busy[SCAN_CHANNELS];
+	uint16_t n[SCAN_CHANNELS];
+} g_scan;
+
+static void rf_scan_slice(void)
+{
+	const int i = g_scan.ch - SCAN_CH_MIN;
+	uint32_t t0, t1;
+
+	rf_config(g_scan.ch);
+	NRF_RADIO->SHORTS = RADIO_SHORTS_READY_START_Msk |
+			    RADIO_SHORTS_END_START_Msk;
+	NRF_RADIO->EVENTS_READY = 0;
+	NRF_RADIO->TASKS_RXEN = 1;
+	t0 = rf_micros();
+	while (!NRF_RADIO->EVENTS_READY && rf_micros() - t0 < 400u) {
+	}
+	if (NRF_RADIO->EVENTS_READY) {
+		t0 = rf_micros();
+		while (rf_micros() - t0 < SCAN_SLICE_US) {
+			int8_t dbm;
+
+			NRF_RADIO->EVENTS_RSSIEND = 0;
+			NRF_RADIO->TASKS_RSSISTART = 1;
+			t1 = rf_micros();
+			while (!NRF_RADIO->EVENTS_RSSIEND &&
+			       rf_micros() - t1 < 50u) {
+			}
+			if (!NRF_RADIO->EVENTS_RSSIEND) {
+				continue;
+			}
+			dbm = -(int8_t)(NRF_RADIO->RSSISAMPLE & 0x7F);
+			if (!g_scan.n[i] || dbm > g_scan.peak[i]) {
+				g_scan.peak[i] = dbm;
+			}
+			if (dbm > SCAN_BUSY_DBM) {
+				g_scan.busy[i]++;
+			}
+			g_scan.n[i]++;
+		}
+		NRF_RADIO->TASKS_RSSISTOP = 1;
+	}
+	NRF_RADIO->SHORTS = 0;
+	NRF_RADIO->EVENTS_END = 0;
+	NRF_RADIO->EVENTS_ADDRESS = 0;
+	NRF_RADIO->TASKS_DISABLE = 1;
+	rf_wait_disabled();
+	NRF_RADIO->EVENTS_DISABLED = 0;
+
+	if (++g_scan.ch > SCAN_CH_MAX) {
+		g_scan.ch = SCAN_CH_MIN;
+		if (++g_scan.round >= SCAN_ROUNDS) {
+			g_scan.state = 2;
+		}
+	}
+}
+
+/* $scan start begins one; $scan reports it. Inside a reply block. */
+void rf_link_scan_command(const char *arg)
+{
+	while (*arg == ' ') {
+		arg++;
+	}
+	if (!strcmp(arg, "start")) {
+		if (!g_active || g_shared) {
+			printk("error=the radio is busy with the console\n");
+			return;
+		}
+		if (g_scan.state != 1) {
+			g_scan.state = 0;
+			memset(g_scan.peak, 0, sizeof(g_scan.peak));
+			memset(g_scan.busy, 0, sizeof(g_scan.busy));
+			memset(g_scan.n, 0, sizeof(g_scan.n));
+			g_scan.ch = SCAN_CH_MIN;
+			g_scan.round = 0;
+			g_scan.state = 1;
+		}
+	} else if (*arg) {
+		printk("error=usage: $scan [start]\n");
+		return;
+	}
+	printk("scan=%u\nscan.pct=%u\nscan.channel=%u\n", g_scan.state,
+	       g_scan.state == 2 ? 100u :
+	       g_scan.state == 1 ? (unsigned)(g_scan.round * 100u / SCAN_ROUNDS) : 0u,
+	       (unsigned)RF_SESS_CH);
+	if (g_scan.state != 2) {
+		return;
+	}
+	for (int i = 0; i < SCAN_CHANNELS; i++) {
+		printk("ch=%d,%d,%u\n", i + SCAN_CH_MIN, g_scan.peak[i],
+		       g_scan.n[i] ? (unsigned)(g_scan.busy[i] * 1000u /
+						g_scan.n[i]) : 0u);
+	}
+}
+
+/*
+ * IN STEP WITH THE CONSOLE, TUNE_SYNC (latency.sync). The console reads the
+ * input endpoint on its own clock, and a pass ends on this one. Left alone
+ * the two drift past each other, so a report waits anywhere from no time to
+ * a whole read interval to be collected, and that wait wanders over minutes.
+ *
+ * With this on, each pass is moved until its report is ready SYNC_LEAD_US
+ * before the console reads: the wait is short and the same every time. The
+ * measure is the one the latency readout already takes, from handing the
+ * report to USB to the console collecting it. A quarter of the error is
+ * taken out per pass, and never more than SYNC_STEP_US, so one late read
+ * does not throw the timing.
+ *
+ * A report that waited nearly the whole interval was just too late for a
+ * read; stretching the period by that much is the same as pulling it in by
+ * the little it missed by, so no case is made of it.
+ */
+#define SYNC_LEAD_US	600
+#define SYNC_STEP_US	300
+
+int32_t rf_sync_step(uint32_t wait_us)
+{
+	int32_t e;
+
+	if (wait_us > 20000u) {
+		return 0;	/* the console is not reading: nothing to follow */
+	}
+	e = ((int32_t)wait_us - SYNC_LEAD_US) / 4;
+	return CLAMP(e, -SYNC_STEP_US, SYNC_STEP_US);
+}
+
 static void rf_thread_fn(void *a, void *b, void *c)
 {
 	int64_t fast_next = 0;
+	int64_t sync_next = 0;
 
 	ARG_UNUSED(a); ARG_UNUSED(b); ARG_UNUSED(c);
 
@@ -1651,7 +1995,28 @@ static void rf_thread_fn(void *a, void *b, void *c)
 		switch_pro_usb_task();
 		switch_pro_mouse_task();
 
-		if (rf_link_fast()) {
+		if (g_scan.state == 1) {
+			rf_scan_slice();
+		}
+
+		if (rf_link_pass_sends() && (g_tune.flags & TUNE_SYNC)) {
+			const int64_t per =
+				k_us_to_ticks_near64(RF_FAST_PERIOD_MS * 1000);
+			const int64_t t = k_uptime_ticks();
+			uint32_t wait;
+			int32_t step = switch2_usb_sync_wait(&wait) ?
+				       rf_sync_step(wait) : 0;
+
+			sync_next += per + (step >= 0 ?
+					    k_us_to_ticks_near64(step) :
+					    -(int64_t)k_us_to_ticks_near64(-step));
+			if (sync_next <= t || sync_next > t + 2 * per) {
+				sync_next = t + per;
+			}
+			fast_next = 0;
+			k_sleep(K_TIMEOUT_ABS_TICKS(sync_next));
+		} else if (rf_link_fast()) {
+			sync_next = 0;
 			/*
 			 * LOW LATENCY: a fixed deadline every RF_FAST_PERIOD_MS,
 			 * so the pass's own radio time is inside the period

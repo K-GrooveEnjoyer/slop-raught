@@ -33,6 +33,26 @@ struct puck_settings g_cfg;
 struct puck_colors g_col;
 struct puck_fw g_fw;
 struct puck_tune g_tune;
+static struct puck_profiles g_profs;
+static void profiles_load(void);
+
+/* What version 8 added, at its defaults. */
+static void puck_tune_v8(struct puck_tune *t)
+{
+	t->trig_l = PUCK_TRIG_PCT;
+	t->trig_r = PUCK_TRIG_PCT;
+	t->odz_l = 0;
+	t->odz_r = 0;
+	t->axes = 0;
+	t->pad_l = PAD_BTN_OFF;
+	t->pad_r = PAD_BTN_OFF;
+	t->map2_l4 = PAD_TARGET_GL;
+	t->map2_r4 = PAD_TARGET_GR;
+	t->turbo_hz = PUCK_TURBO_HZ;
+	t->idle_min = 0;
+	t->flags = 0;
+	t->profile = 0;
+}
 
 static void puck_tune_defaults(struct puck_tune *t)
 {
@@ -42,6 +62,7 @@ static void puck_tune_defaults(struct puck_tune *t)
 	t->snap_thumb_ms = PUCK_SNAP_THUMB_MS;
 	t->curve_l = PUCK_CURVE_LINEAR;
 	t->curve_r = PUCK_CURVE_LINEAR;
+	puck_tune_v8(t);
 }
 
 /* 2.2.0 is the lowest Pro Controller 2 version a console took without
@@ -62,6 +83,20 @@ static void puck_fw_defaults(struct puck_fw *f)
  * The newer types' colors, body, buttons, highlight and grip. A highlight or
  * grip matching the body draws the controller with no sticks.
  */
+/* The format 0x04 colors a version 1 record lacks, so it draws as it did:
+ * triggers and both stick rings in the highlight, caps as a real one's.
+ */
+static void puck_colors_extend(struct puck_colors *c)
+{
+	static const uint8_t CAPS[3] = { 0x28, 0x28, 0x28 };
+
+	memcpy(c->pro2x[COLX_TRIG_L], c->pro2[COL_HIGHLIGHT], 3);
+	memcpy(c->pro2x[COLX_TRIG_R], c->pro2[COL_HIGHLIGHT], 3);
+	memcpy(c->pro2x[COLX_CAPS], CAPS, 3);
+	memcpy(c->pro2x[COLX_SKIRT_L], c->pro2[COL_HIGHLIGHT], 3);
+	memcpy(c->pro2x[COLX_SKIRT_R], c->pro2[COL_HIGHLIGHT], 3);
+}
+
 static void puck_colors_defaults(struct puck_colors *c)
 {
 	static const uint8_t PRO2[4][3] = {
@@ -76,6 +111,7 @@ static void puck_colors_defaults(struct puck_colors *c)
 
 	c->version = PUCK_COLORS_VERSION;
 	memcpy(c->pro2, PRO2, sizeof(PRO2));
+	puck_colors_extend(c);
 	memcpy(c->jc_l, JC_L, sizeof(JC_L));
 	memcpy(c->jc_r, JC_R, sizeof(JC_R));
 }
@@ -219,7 +255,14 @@ void puck_settings_init(void)
 	puck_chime_init();
 	if (!switch2_store_load_colors(&g_col, sizeof(g_col)) ||
 	    g_col.version != PUCK_COLORS_VERSION) {
-		puck_colors_defaults(&g_col);
+		/* A version 1 record is shorter: keep its colors. */
+		if (switch2_store_load_colors(&g_col, PUCK_COLORS_V1_LEN) &&
+		    g_col.version == 1) {
+			puck_colors_extend(&g_col);
+			g_col.version = PUCK_COLORS_VERSION;
+		} else {
+			puck_colors_defaults(&g_col);
+		}
 	}
 	if (!switch2_store_load_tune(&g_tune, PUCK_TUNE_MIN_LEN, sizeof(g_tune)) ||
 	    g_tune.version < 1 || g_tune.version > PUCK_TUNE_VERSION) {
@@ -245,8 +288,12 @@ void puck_settings_init(void)
 			g_tune.curve_l = curve_from_exponent(g_tune.curve_l);
 			g_tune.curve_r = curve_from_exponent(g_tune.curve_r);
 		}
+		if (g_tune.version < 8) {
+			puck_tune_v8(&g_tune);
+		}
 		g_tune.version = PUCK_TUNE_VERSION;
 	}
+	profiles_load();
 	fw_kept = switch2_store_load_fw(&g_fw, sizeof(g_fw)) &&
 		  g_fw.version == PUCK_FW_VERSION;
 	if (!fw_kept) {
@@ -397,6 +444,99 @@ void puck_settings_init(void)
 
 static volatile bool g_unsaved;
 
+/* --- profiles ------------------------------------------------------------ */
+
+static void prof_capture(struct puck_prof *p)
+{
+	p->snap_ms = g_tune.snap_ms;
+	p->snap_pct = g_tune.snap_pct;
+	p->snap_thumb_ms = g_tune.snap_thumb_ms;
+	p->dz_l = g_tune.dz_l;
+	p->dz_r = g_tune.dz_r;
+	p->curve_l = g_tune.curve_l;
+	p->curve_r = g_tune.curve_r;
+	p->trig_l = g_tune.trig_l;
+	p->trig_r = g_tune.trig_r;
+	p->odz_l = g_tune.odz_l;
+	p->odz_r = g_tune.odz_r;
+	p->axes = g_tune.axes;
+	p->pad_l = g_tune.pad_l;
+	p->pad_r = g_tune.pad_r;
+	p->map_l4 = g_cfg.map_l4;
+	p->map_r4 = g_cfg.map_r4;
+	p->map_l5 = g_cfg.map_l5;
+	p->map_r5 = g_cfg.map_r5;
+	p->map_qam = g_cfg.map_qam;
+	p->map2_l4 = g_tune.map2_l4;
+	p->map2_r4 = g_tune.map2_r4;
+	p->face_by_position = g_cfg.face_by_position;
+	p->pad_sticks = g_cfg.pad_sticks & (PAD_STICK_LEFT | PAD_STICK_RIGHT);
+	p->turbo_hz = g_tune.turbo_hz;
+}
+
+static void prof_apply(const struct puck_prof *p)
+{
+	g_tune.snap_ms = p->snap_ms;
+	g_tune.snap_pct = p->snap_pct;
+	g_tune.snap_thumb_ms = p->snap_thumb_ms;
+	g_tune.dz_l = p->dz_l;
+	g_tune.dz_r = p->dz_r;
+	g_tune.curve_l = p->curve_l;
+	g_tune.curve_r = p->curve_r;
+	g_tune.trig_l = p->trig_l;
+	g_tune.trig_r = p->trig_r;
+	g_tune.odz_l = p->odz_l;
+	g_tune.odz_r = p->odz_r;
+	g_tune.axes = p->axes;
+	g_tune.pad_l = p->pad_l;
+	g_tune.pad_r = p->pad_r;
+	g_cfg.map_l4 = p->map_l4;
+	g_cfg.map_r4 = p->map_r4;
+	g_cfg.map_l5 = p->map_l5;
+	g_cfg.map_r5 = p->map_r5;
+	g_cfg.map_qam = p->map_qam;
+	g_tune.map2_l4 = p->map2_l4;
+	g_tune.map2_r4 = p->map2_r4;
+	g_cfg.face_by_position = p->face_by_position;
+	g_cfg.pad_sticks = (uint8_t)((g_cfg.pad_sticks &
+				      ~(PAD_STICK_LEFT | PAD_STICK_RIGHT)) |
+				     (p->pad_sticks &
+				      (PAD_STICK_LEFT | PAD_STICK_RIGHT)));
+	g_tune.turbo_hz = p->turbo_hz;
+}
+
+static void profiles_load(void)
+{
+	if (!switch2_store_load_profiles(&g_profs, sizeof(g_profs)) ||
+	    g_profs.version != PUCK_PROFILES_VERSION) {
+		memset(&g_profs, 0, sizeof(g_profs));
+		g_profs.version = PUCK_PROFILES_VERSION;
+	}
+	if (g_tune.profile >= PUCK_PROFILES) {
+		g_tune.profile = 0;
+	}
+}
+
+/* The live settings are the profile in use, so it is stored from them. */
+static int profiles_save(void)
+{
+	prof_capture(&g_profs.p[g_tune.profile]);
+	g_profs.used |= (uint8_t)(1u << g_tune.profile);
+	g_profs.version = PUCK_PROFILES_VERSION;
+	return switch2_store_save_profiles(&g_profs, sizeof(g_profs));
+}
+
+/* Put the live settings away and take profile n's out. No flash. */
+static void profile_switch(uint8_t n)
+{
+	prof_capture(&g_profs.p[g_tune.profile]);
+	g_profs.used |= (uint8_t)(1u << g_tune.profile);
+	if (g_profs.used & (1u << n)) {
+		prof_apply(&g_profs.p[n]);
+	}
+	g_tune.profile = n;
+}
+
 int puck_settings_save(void)
 {
 	g_unsaved = false;
@@ -407,6 +547,7 @@ int puck_settings_save(void)
 	if (switch2_store_save_settings(&g_cfg, sizeof(g_cfg)) ||
 	    switch2_store_save_colors(&g_col, sizeof(g_col)) ||
 	    switch2_store_save_tune(&g_tune, sizeof(g_tune)) ||
+	    profiles_save() ||
 	    switch2_store_save_debug() ||
 	    switch2_store_save_fw(&g_fw, sizeof(g_fw))) {
 		g_unsaved = true;
@@ -522,7 +663,13 @@ static const struct {
 	{ "gl",      1u << 25 },
 	{ "gr",      1u << 26 },
 	{ "c",       1u << 24 },	/* JC_BTN_C, Switch 2 types only */
+	/* Presses nothing. Held, the next button pressed has its turbo turned
+	 * on or off; see switch_pro_track(). PAD_TARGET_TURBO.
+	 */
+	{ "turbo",   0 },
 };
+
+BUILD_ASSERT(ARRAY_SIZE(PAD_TARGETS) == PAD_TARGET_TURBO + 1);
 
 #define PAD_TARGET_MAX (ARRAY_SIZE(PAD_TARGETS) - 1)
 
@@ -590,6 +737,22 @@ static const struct cfg_field CFG_FIELDS[] = {
 	{ "stick.snap_ms",    &g_tune.snap_ms,         1, 0, 100 },
 	{ "stick.snap_pct",   &g_tune.snap_pct,        1, 10, 100 },
 	{ "stick.snap_thumb_ms", &g_tune.snap_thumb_ms, 1, 0, 100 },
+	{ "trigger.left",     &g_tune.trig_l,          1, 2, 100 },
+	{ "trigger.right",    &g_tune.trig_r,          1, 2, 100 },
+	{ "stick.outer.left", &g_tune.odz_l,           1, 0, 30 },
+	{ "stick.outer.right", &g_tune.odz_r,          1, 0, 30 },
+	{ "stick.invert.lx",  &g_tune.axes, 1, 0, 1, AXES_INV_LX },
+	{ "stick.invert.ly",  &g_tune.axes, 1, 0, 1, AXES_INV_LY },
+	{ "stick.invert.rx",  &g_tune.axes, 1, 0, 1, AXES_INV_RX },
+	{ "stick.invert.ry",  &g_tune.axes, 1, 0, 1, AXES_INV_RY },
+	{ "stick.swap",       &g_tune.axes, 1, 0, 1, AXES_SWAP },
+	{ "pad.buttons.left", &g_tune.pad_l,           1, 0, PAD_BTN_MAX },
+	{ "pad.buttons.right", &g_tune.pad_r,          1, 0, PAD_BTN_MAX },
+	{ "turbo.rate",       &g_tune.turbo_hz,        1, 4, 20 },
+	{ "idle.off_min",     &g_tune.idle_min,        1, 0, 60 },
+	{ "latency.sync",     &g_tune.flags, 1, 0, 1, TUNE_SYNC },
+	{ "profile.hotkey",   &g_tune.flags, 1, 0, 1, TUNE_PROFILE_KEYS },
+	{ "battery.fixed",    &g_tune.flags, 1, 0, 1, TUNE_BATTERY_FIXED },
 	{ "log.sticks",       &g_tune.record,          1, 0, 1 },
 	{ "log.latency",      &g_tune.logs, 1, 0, 1, LOG_LATENCY },
 	{ "log.radio",        &g_tune.logs, 1, 0, 1, LOG_RADIO },
@@ -612,6 +775,11 @@ static const struct cfg_field CFG_FIELDS[] = {
 	COLOR_FIELD("color.pro2.buttons",   g_col.pro2[COL_BUTTONS]),
 	COLOR_FIELD("color.pro2.highlight", g_col.pro2[COL_HIGHLIGHT]),
 	COLOR_FIELD("color.pro2.grip",      g_col.pro2[COL_GRIP]),
+	COLOR_FIELD("color.pro2.trigl",     g_col.pro2x[COLX_TRIG_L]),
+	COLOR_FIELD("color.pro2.trigr",     g_col.pro2x[COLX_TRIG_R]),
+	COLOR_FIELD("color.pro2.caps",      g_col.pro2x[COLX_CAPS]),
+	COLOR_FIELD("color.pro2.skirtl",    g_col.pro2x[COLX_SKIRT_L]),
+	COLOR_FIELD("color.pro2.skirtr",    g_col.pro2x[COLX_SKIRT_R]),
 	COLOR_FIELD("color.jcl.body",       g_col.jc_l[COL_BODY]),
 	COLOR_FIELD("color.jcl.buttons",    g_col.jc_l[COL_BUTTONS]),
 	COLOR_FIELD("color.jcl.highlight",  g_col.jc_l[COL_HIGHLIGHT]),
@@ -626,6 +794,8 @@ static const struct cfg_field CFG_FIELDS[] = {
 	{ "map.l5",           &g_cfg.map_l5,           1, 0, PAD_TARGET_MAX },
 	{ "map.r5",           &g_cfg.map_r5,           1, 0, PAD_TARGET_MAX },
 	{ "map.qam",          &g_cfg.map_qam,          1, 0, PAD_TARGET_MAX },
+	{ "map.pro2.l4",      &g_tune.map2_l4,         1, 0, PAD_TARGET_MAX },
+	{ "map.pro2.r4",      &g_tune.map2_r4,         1, 0, PAD_TARGET_MAX },
 };
 
 static uint16_t field_get(const struct cfg_field *f)
@@ -674,7 +844,7 @@ static void cfg_emit_fields(void)
 /* The version and every value, inside a reply block. */
 static void cfg_emit_values(void)
 {
-	printk("version=%u\n", g_cfg.version);
+	printk("version=%u\nprofile=%u\n", g_cfg.version, g_tune.profile + 1);
 	for (size_t i = 0; i < ARRAY_SIZE(CFG_FIELDS); i++) {
 		printk("%s=%u\n", CFG_FIELDS[i].key,
 		       field_get(&CFG_FIELDS[i]));
@@ -688,6 +858,51 @@ static void cfg_emit_all(void)
 	printk("%s\n", CFG_END);
 }
 
+static bool parse_val(const char *s, uint32_t *out);
+
+/* $profile [n]: pick a profile, and answer with the one in use and every
+ * value, since most of them have just changed. $profile copy n stores the
+ * settings in use as profile n too, and stays with the one in use.
+ */
+static void cfg_profile(const char *arg)
+{
+	uint32_t n;
+
+	while (*arg == ' ') {
+		arg++;
+	}
+	printk("%s\n", CFG_BEGIN);
+	if (!strncmp(arg, "copy ", 5)) {
+		if (!parse_val(arg + 5, &n) || n < 1 || n > PUCK_PROFILES) {
+			printk("error=profile must be 1..%u\n", PUCK_PROFILES);
+		} else {
+			prof_capture(&g_profs.p[n - 1]);
+			g_profs.used |= (uint8_t)(1u << (n - 1));
+			if (cfg_commit()) {
+				printk("error=could not save\n");
+			} else {
+				printk("ok=copied\ncopied=%u\n", (unsigned)n);
+			}
+		}
+	} else if (*arg) {
+		if (!parse_val(arg, &n) || n < 1 || n > PUCK_PROFILES) {
+			printk("error=profile must be 1..%u\n", PUCK_PROFILES);
+			printk("%s\n", CFG_END);
+			return;
+		}
+		if (n - 1 != g_tune.profile) {
+			profile_switch((uint8_t)(n - 1));
+			if (cfg_commit()) {
+				printk("error=could not save\n");
+			}
+		}
+	}
+	printk("profiles=%u\nprofiles.used=%u\nunsaved=%u\n", PUCK_PROFILES,
+	       g_profs.used | (1u << g_tune.profile), g_unsaved);
+	cfg_emit_values();
+	printk("%s\n", CFG_END);
+}
+
 /*
  * Restore and report in ONE block. Two blocks for one command would leave a
  * reader that pairs replies with commands permanently one behind, every
@@ -697,6 +912,7 @@ static void cfg_restore_defaults(void)
 {
 	puck_settings_defaults(&g_cfg);
 	puck_tune_defaults(&g_tune);
+	memset(&g_profs, 0, sizeof(g_profs));
 	puck_colors_defaults(&g_col);
 	puck_fw_defaults(&g_fw);
 	switch2_store_debug = 0;
@@ -825,6 +1041,7 @@ static void cfg_status(void)
 		printk("controller=\n");
 		printk("controller_live=0\n");
 	}
+	rf_link_status_battery();
 	printk("console_paired=%u\n", switch2_have_host() ? 1 : 0);
 	printk("motion_cal=%u\n", switch_pro_usb_cal_bytes());
 	{
@@ -1075,6 +1292,12 @@ static void cfg_command(char *line)
 		cfg_emit_all();
 	} else if (!strncmp(line, "chime ", 6)) {
 		cfg_chime(line + 6);
+	} else if (!strcmp(line, "profile") || !strncmp(line, "profile ", 8)) {
+		cfg_profile(line + 7);
+	} else if (!strcmp(line, "scan") || !strncmp(line, "scan ", 5)) {
+		printk("%s\n", CFG_BEGIN);
+		rf_link_scan_command(line + 4);
+		printk("%s\n", CFG_END);
 	} else if (!strcmp(line, "fields")) {
 		cfg_emit_fields();
 	} else if (!strcmp(line, "log")) {
@@ -1127,6 +1350,23 @@ static void cfg_command(char *line)
 		printk("%s\nerror=unknown command: %s\n%s\n", CFG_BEGIN, line,
 		       CFG_END);
 	}
+}
+
+int puck_settings_profile_pick(uint8_t n)
+{
+	if (n >= PUCK_PROFILES) {
+		return -EINVAL;
+	}
+	if (k_mutex_lock(&g_cmd_lock, K_NO_WAIT)) {
+		return -EBUSY;
+	}
+	if (n != g_tune.profile) {
+		profile_switch(n);
+		/* Never flash from here: this is the RF thread, in play */
+		g_unsaved = true;
+	}
+	k_mutex_unlock(&g_cmd_lock);
+	return 0;
 }
 
 void puck_settings_command(char *line)

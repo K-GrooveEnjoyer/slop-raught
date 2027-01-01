@@ -34,16 +34,22 @@
 #include "raught_html.h"	/* generated: RAUGHT_HTML[], RAUGHT_HTML_LEN */
 
 #define SECTOR_SIZE	512
-#define TOTAL_SECTORS	320	/* 160 KB, still within one FAT sector */
+/*
+ * Two sectors to a cluster: the page passed 160 KB, and at one sector each the
+ * FAT's single sector holds no more than 338 clusters. 300 clusters is 300 KB.
+ */
+#define CLUSTER_SECS	2
+#define TOTAL_SECTORS	(3 + 300 * CLUSTER_SECS)
 #define RESERVED_SECS	1
 #define FAT_SECS	1
 #define ROOT_SECS	1			/* 16 entries */
 #define ROOT_ENTRIES	16
 #define DATA_START	(RESERVED_SECS + FAT_SECS + ROOT_SECS)
-#define DATA_CLUSTERS	(TOTAL_SECTORS - DATA_START)
+#define DATA_CLUSTERS	((TOTAL_SECTORS - DATA_START) / CLUSTER_SECS)
+#define CLUSTER_SIZE	(SECTOR_SIZE * CLUSTER_SECS)
 
 /* Clusters the page occupies, and therefore the chain length in the FAT. */
-#define FILE_CLUSTERS	((RAUGHT_HTML_LEN + SECTOR_SIZE - 1) / SECTOR_SIZE)
+#define FILE_CLUSTERS	((RAUGHT_HTML_LEN + CLUSTER_SIZE - 1) / CLUSTER_SIZE)
 
 BUILD_ASSERT(FILE_CLUSTERS <= DATA_CLUSTERS,
 	     "raught.html no longer fits the volume: raise TOTAL_SECTORS");
@@ -68,7 +74,7 @@ static void boot_sector(uint8_t *b)
 	memcpy(b, JMP, sizeof(JMP));
 	memcpy(b + 3, "MSDOS5.0", 8);
 	put16(b + 11, SECTOR_SIZE);
-	b[13] = 1;			/* sectors per cluster */
+	b[13] = CLUSTER_SECS;		/* sectors per cluster */
 	put16(b + 14, RESERVED_SECS);
 	b[16] = 1;			/* one FAT; a second would be a copy */
 	put16(b + 17, ROOT_ENTRIES);

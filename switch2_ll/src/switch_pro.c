@@ -11,6 +11,7 @@
 
 #include "switch_pro.h"
 #include "puck_settings.h"
+#include "puck_usb.h"
 
 /*
  * THE STEAM BUTTON AS HOME, decided on release.
@@ -86,9 +87,154 @@ void switch_pro_home_update(const struct puck_input *in)
 	}
 }
 
+/*
+ * TURBO. A paddle or QAM mapped to "turbo" presses nothing. While it is held,
+ * pressing a button turns that button's turbo on or off, and the button
+ * itself does not reach the console. A button with turbo on, held, is
+ * pressed and let go turbo.rate times a second, starting pressed. Kept until
+ * the puck restarts, or until nothing is mapped to turbo.
+ *
+ * By the Steam Controller's own buttons, before any mapping, so a paddle's
+ * turbo follows the paddle. The triggers count as pressed at their trigger
+ * point.
+ */
+#define TURBO_KEYS (TB_A | TB_B | TB_X | TB_Y | TB_LB | TB_RB | TB_L2 |	\
+		    TB_R2 | TB_L3 | TB_R3 | TB_DUP | TB_DDN | TB_DLF |	\
+		    TB_DRT | TB_L4 | TB_L5 | TB_R4 | TB_R5 | TB_LPADC |	\
+		    TB_RPADC)
+
+static uint32_t g_turbo;	/* TB_* with turbo on */
+static uint32_t g_turbo_t0;	/* when one of them went down */
+
+/*
+ * The buttons with TB_L2 and TB_R2 made "past the trigger point". The
+ * controller's own full-pull bit counts too, as it always has, but only with
+ * the point at or under the old fixed one or at the very end: where along the
+ * pull that bit trips is not known, and it must not press ZL ahead of a
+ * point set further in.
+ */
+static bool trig_bit_counts(uint8_t pct)
+{
+	return pct <= PUCK_TRIG_PCT || pct >= 100;
+}
+
+static uint32_t with_triggers(const struct puck_input *in)
+{
+	uint32_t b = in->buttons & ~(uint32_t)(TB_L2 | TB_R2);
+
+	if (in->lt >= trig_on(g_tune.trig_l) ||
+	    ((in->buttons & TB_L2) && trig_bit_counts(g_tune.trig_l))) {
+		b |= TB_L2;
+	}
+	if (in->rt >= trig_on(g_tune.trig_r) ||
+	    ((in->buttons & TB_R2) && trig_bit_counts(g_tune.trig_r))) {
+		b |= TB_R2;
+	}
+	return b;
+}
+
+/* The buttons mapped to turbo, as TB_* bits. */
+static uint32_t turbo_mods(bool pro2)
+{
+	uint32_t m = 0;
+
+	if ((pro2 ? g_tune.map2_l4 : g_cfg.map_l4) == PAD_TARGET_TURBO) {
+		m |= TB_L4;
+	}
+	if ((pro2 ? g_tune.map2_r4 : g_cfg.map_r4) == PAD_TARGET_TURBO) {
+		m |= TB_R4;
+	}
+	if (g_cfg.map_l5 == PAD_TARGET_TURBO) {
+		m |= TB_L5;
+	}
+	if (g_cfg.map_r5 == PAD_TARGET_TURBO) {
+		m |= TB_R5;
+	}
+	if (g_cfg.map_qam == PAD_TARGET_TURBO) {
+		m |= TB_QAM;
+	}
+	return m;
+}
+
+void switch_pro_track(const struct puck_input *in)
+{
+	static uint32_t prev;
+	const uint32_t mods = turbo_mods(puck_usb_is_pro2());
+	const uint32_t b = with_triggers(in);
+	const uint32_t keys = b & TURBO_KEYS & ~mods;
+
+	if (!mods) {
+		g_turbo = 0;
+	} else if ((b & mods) && (b & CHORD_BACK4) != CHORD_BACK4) {
+		g_turbo ^= keys & ~prev;
+	} else if ((keys & g_turbo) && !(prev & g_turbo)) {
+		g_turbo_t0 = k_uptime_get_32();
+	}
+	g_turbo &= ~mods;
+	prev = keys;
+}
+
+uint32_t switch_pro_turbo(void)
+{
+	return g_turbo;
+}
+
+static uint32_t turbo_apply(uint32_t b, bool pro2)
+{
+	const uint32_t mods = turbo_mods(pro2);
+	uint32_t hz = g_tune.turbo_hz ? g_tune.turbo_hz : PUCK_TURBO_HZ;
+
+	if (b & mods) {
+		return b & ~(uint32_t)TURBO_KEYS;
+	}
+	if (g_turbo && mods &&
+	    (((k_uptime_get_32() - g_turbo_t0) * 2u * hz / 1000u) & 1u)) {
+		b &= ~g_turbo;
+	}
+	return b;
+}
+
+/*
+ * A TRACKPAD AS BUTTONS, g_tune.pad_l and pad_r. As a d-pad, eight ways with
+ * the middle left out; as the face buttons, four, placed as on a Nintendo
+ * controller: X at the top, A right, B bottom, Y left. Up is +y, as the
+ * sticks.
+ */
+static uint32_t pad_buttons(uint8_t mode, bool click, bool touch, int16_t x,
+			    int16_t y)
+{
+	const int32_t ax = x < 0 ? -(int32_t)x : x, ay = y < 0 ? -(int32_t)y : y;
+	uint32_t jc = 0;
+	int32_t dead;
+
+	if (mode == PAD_BTN_OFF || !touch ||
+	    (mode != PAD_BTN_DPAD_TOUCH && !click)) {
+		return 0;
+	}
+	if (mode == PAD_BTN_FACE) {
+		if (ay >= ax) {
+			return y >= 0 ? JC_BTN_X : JC_BTN_B;
+		}
+		return x >= 0 ? JC_BTN_A : JC_BTN_Y;
+	}
+	/* The middle: 12% on a click, 30% on a touch, where a thumb rests */
+	dead = 32767 * (mode == PAD_BTN_DPAD_TOUCH ? 30 : 12) / 100;
+	if ((int64_t)ax * ax + (int64_t)ay * ay < (int64_t)dead * dead) {
+		return 0;
+	}
+	/* Within 22.5 degrees of an axis is that direction alone (12/29) */
+	if (29 * ay > 12 * ax) {
+		jc |= y >= 0 ? JC_BTN_UP : JC_BTN_DOWN;
+	}
+	if (29 * ax > 12 * ay) {
+		jc |= x >= 0 ? JC_BTN_RIGHT : JC_BTN_LEFT;
+	}
+	return jc;
+}
+
 static uint32_t pro_buttons(const struct puck_input *in, bool *gl, bool *gr)
 {
-	uint32_t b = in->buttons;
+	uint32_t b = with_triggers(in);
 	uint32_t jc = 0;
 
 	/*
@@ -112,6 +258,10 @@ static uint32_t pro_buttons(const struct puck_input *in, bool *gl, bool *gr)
 	 */
 	const bool back4 = (b & CHORD_BACK4) == CHORD_BACK4;
 	const bool poweroff = (b & (TB_STEAM | TB_Y)) == (TB_STEAM | TB_Y);
+
+	if (!back4) {
+		b = turbo_apply(b, gl != NULL);
+	}
 
 	if (back4) {
 		b &= ~(uint32_t)(TB_A | TB_B | TB_X | TB_Y | TB_DUP | TB_DDN |
@@ -193,10 +343,10 @@ static uint32_t pro_buttons(const struct puck_input *in, bool *gl, bool *gr)
 	 * triggers are part of the mouse chord, and the analog pull would
 	 * bring ZL and ZR straight back.
 	 */
-	if (!back4 && (in->lt >= TRIG_ON || (b & TB_L2))) {
+	if (!back4 && (b & TB_L2)) {
 		jc |= JC_BTN_ZL;
 	}
-	if (!back4 && (in->rt >= TRIG_ON || (b & TB_R2))) {
+	if (!back4 && (b & TB_R2)) {
 		jc |= JC_BTN_ZR;
 	}
 
@@ -239,23 +389,29 @@ static uint32_t pro_buttons(const struct puck_input *in, bool *gl, bool *gr)
 	 * OpenPuck: L4/R4 are L/R, L5/R5 the stick clicks, QAM is Capture.
 	 */
 	if (!back4) {
-		if (gl != NULL) {
-			/* a Pro Controller 2: its own GL and GR */
-			*gl = (in->buttons & TB_L4) != 0;
-			*gr = (in->buttons & TB_R4) != 0;
-		} else {
-			if (in->buttons & TB_L4) {
-				jc |= puck_settings_pad_bit(g_cfg.map_l4);
-			}
-			if (in->buttons & TB_R4) {
-				jc |= puck_settings_pad_bit(g_cfg.map_r4);
-			}
+		/* A Pro Controller 2 has targets of its own for L4 and R4, its
+		 * GL and GR unless set otherwise (map.pro2.l4, map.pro2.r4).
+		 */
+		if (b & TB_L4) {
+			jc |= puck_settings_pad_bit(gl != NULL ? g_tune.map2_l4 :
+						    g_cfg.map_l4);
 		}
-		if (in->buttons & TB_L5) {
+		if (b & TB_R4) {
+			jc |= puck_settings_pad_bit(gl != NULL ? g_tune.map2_r4 :
+						    g_cfg.map_r4);
+		}
+		if (b & TB_L5) {
 			jc |= puck_settings_pad_bit(g_cfg.map_l5);
 		}
-		if (in->buttons & TB_R5) {
+		if (b & TB_R5) {
 			jc |= puck_settings_pad_bit(g_cfg.map_r5);
+		}
+		/* Not with the trackpad mouse, whose buttons the clicks are */
+		if (g_cfg.usb_type != PUCK_TYPE_PRO1_MOUSE) {
+			jc |= pad_buttons(g_tune.pad_l, b & TB_LPADC,
+					  b & TB_LPADT, in->lpx, in->lpy);
+			jc |= pad_buttons(g_tune.pad_r, b & TB_RPADC,
+					  b & TB_RPADT, in->rpx, in->rpy);
 		}
 	}
 
@@ -265,7 +421,7 @@ static uint32_t pro_buttons(const struct puck_input *in, bool *gl, bool *gr)
 	 * macro is a hold on QAM alone, and a hold has no other buttons in it
 	 * to suppress.
 	 */
-	if (in->buttons & TB_QAM) {
+	if (b & TB_QAM) {
 		jc |= puck_settings_pad_bit(g_cfg.map_qam);
 	}
 

@@ -940,6 +940,16 @@ static void ns2_identity_block(uint8_t *info, uint8_t len)
 	if (len >= NS2_INFO_COLORS + 12) {
 		memcpy(&info[NS2_INFO_COLORS], g_col.pro2, 12);
 	}
+	/*
+	 * Design format 0x04, the one the Zelda 40th Anniversary Pro
+	 * Controller 2 carries: the same four, then both triggers, the stick
+	 * caps and a ring color per stick, and zeros to the end of the block.
+	 */
+	if (len >= NS2_INFO_COLORS + 39) {
+		info[NS2_INFO_COLORS - 1] = 0x04;
+		memcpy(&info[NS2_INFO_COLORS + 12], g_col.pro2x, 15);
+		memset(&info[NS2_INFO_COLORS + 27], 0, 12);
+	}
 }
 
 static void ns2_vreq_fill(void)
@@ -948,7 +958,12 @@ static void ns2_vreq_fill(void)
 
 	ns2_identity_block(info, sizeof(info));
 	memcpy(&g_vreq_identity[2], &info[2], 14);	/* serial */
-	memcpy(&g_vreq_identity[25], &info[25], 12);	/* the four colors */
+	/* The whole design block, its format byte included: with only the
+	 * first four colors copied this answer still said format 0x01, and the
+	 * console drew both stick rings in the one highlight.
+	 */
+	memcpy(&g_vreq_identity[NS2_INFO_COLORS - 1], &info[NS2_INFO_COLORS - 1],
+	       sizeof(g_vreq_identity) - (NS2_INFO_COLORS - 1));
 
 	/* THE SAME ADDRESS THE PAIRING REPLY GIVES. In the capture the address
 	 * here and the one SET_MAC answers with are the same six bytes, and
@@ -1163,6 +1178,23 @@ static struct {
 	uint32_t since_ms;	/* the last answer */
 } g_lag_held;
 
+/* For TUNE_SYNC: how long the last report collected had waited. */
+static volatile uint32_t g_sync_wait;
+static volatile uint32_t g_sync_seq;
+
+bool switch2_usb_sync_wait(uint32_t *wait_us)
+{
+	static uint32_t seen;
+	uint32_t seq = g_sync_seq;
+
+	if (seq == seen) {
+		return false;
+	}
+	seen = seq;
+	*wait_us = g_sync_wait;
+	return true;
+}
+
 static struct lag_rec *lag_now(void)
 {
 	return &g_lag[rf_link_pass_sends() ? 1 : 0];
@@ -1357,6 +1389,40 @@ static const uint8_t NS2_REPORT_IDLE[64] = {
 };
 
 static uint8_t g_report_seq;
+
+/*
+ * POWER INFO, byte [2] of every input report (ndeadly's hid_reports.md):
+ * bit 0 external power, bit 1 charging, bits 2..5 the level, 0 to 9.
+ *
+ * 0x23, the value captured from a Pro Controller 2 on a cable, says level 8,
+ * charging, on external power, and the console draws a charging battery for
+ * it. With the Steam Controller's own battery report in hand (rf_link.c) the
+ * byte carries that instead: its level scaled to 0..9, charging while it
+ * charges, external power while it is on a cable. Until the controller has
+ * reported one, or with battery.fixed set, the byte stays 0x23.
+ */
+static bool ns2_battery(uint8_t *state)
+{
+	uint8_t level;
+	uint16_t mv;
+
+	return !(g_tune.flags & TUNE_BATTERY_FIXED) &&
+	       rf_link_battery(&level, state, &mv);
+}
+
+static uint8_t ns2_power_info(void)
+{
+	uint8_t level, state;
+	uint16_t mv;
+
+	if ((g_tune.flags & TUNE_BATTERY_FIXED) ||
+	    !rf_link_battery(&level, &state, &mv)) {
+		return 0x23;
+	}
+	return (uint8_t)((((level * 9u + 50u) / 100u) << 2) |
+			 (state == 2 ? 0x02 : 0) |
+			 ((state == 2 || state == 4) ? 0x01 : 0));
+}
 
 /*
  * What the console turned on with 0x0C/0x04. Two bits show in the
@@ -1783,7 +1849,7 @@ static void jc_build_report(uint8_t *report, bool pose)
 	memset(report, 0, 64);
 	report[0] = 0x08;
 	report[1] = g_report_seq++;
-	report[2] = 0x23;		/* on USB power, as the Pro reports */
+	report[2] = ns2_power_info();
 	report[5] = 0x07;
 	report[9] = (g_features & NS2_FEATURE_MOTION) ? 0x38 : 0x30;
 	report[14] = 0xFF;		/* the mouse, lifted: nothing paired */
@@ -1955,6 +2021,7 @@ static void ns2_build_report_body(uint8_t *report)
 
 	memcpy(report, NS2_REPORT_IDLE, 64);
 	report[1] = g_report_seq++;
+	report[2] = ns2_power_info();
 	ns2_live_input(report);
 
 	if (g_features & NS2_FEATURE_MOTION) {
@@ -2153,8 +2220,16 @@ static size_t ns2_reply(const uint8_t *cmd, size_t cmd_len, uint8_t *out)
 		return n;
 	}
 
+	/* Charge status, as report 0x05 carries it: 0x34 charging, 0x20 charged,
+	 * 0x00 on battery. The voltage above stays the captured one: the Steam
+	 * Controller's cell is not the Pro Controller's, and the console has its
+	 * own thresholds for that number.
+	 */
 	if (c == 0x0B && sub == 0x04) {
-		out[n++] = 0x34;
+		uint8_t state;
+
+		out[n++] = !ns2_battery(&state) ? 0x34 :
+			   state == 2 ? 0x34 : state == 4 ? 0x20 : 0x00;
 		out[n++] = 0x00;
 		out[n++] = 0x83;
 		out[n++] = 0x00;
@@ -2386,8 +2461,12 @@ static int ns2_request(struct usbd_class_data *const c_data,
 
 	if (ep == EP_ADDR(NS2_EP_INTR_IN)) {
 		if (!err) {
+			uint32_t t = rf_micros();
+
+			g_sync_wait = t - g_tx_armed;
+			g_sync_seq++;
 			if (puck_log_on(LOG_LATENCY)) {
-				lag_collected(rf_micros());
+				lag_collected(t);
 			}
 		}
 		atomic_clear_bit(&data->state, NS2_IN_BUSY);

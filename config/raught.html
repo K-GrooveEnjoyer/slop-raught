@@ -83,6 +83,9 @@
   input[type=checkbox] { width:1.15rem; height:1.15rem; accent-color:var(--accent); }
   input[type=color] { width:3rem; height:2rem; padding:0; border:1px solid var(--line);
     border-radius:.35rem; background:var(--bg); cursor:pointer; }
+  .ctl .hex { width:5.4rem; font-family:ui-monospace,Consolas,monospace; text-transform:uppercase; }
+  .ctl .hex.bad { border-color:#e5534b; }
+  .ctl .pick { padding:.3rem .5rem; margin-right:.35rem; }
 
   /* Status panel: facts about the puck, not settings. */
   .facts { display:grid; grid-template-columns:auto 1fr; gap:.35rem 1rem;
@@ -218,6 +221,7 @@
             <dl class="facts">
         <dt>USB mode</dt><dd id="f-mode">...</dd>
         <dt>Controller</dt><dd id="f-controller">...</dd>
+        <dt>Controller battery</dt><dd id="f-batt">...</dd>
         <dt>Console</dt><dd id="f-console">...</dd>
         <dt>Motion calibration</dt><dd id="f-cal">...</dd>
       </dl>
@@ -394,6 +398,54 @@
     </section>
 
     <section data-tab="controls">
+      <h2>Profiles</h2>
+      <p class="why">Four sets of the settings that change how the controller plays: the
+        mappings, trigger points, turbo rate and trackpad options on this tab, and everything
+        on the Sticks tab. This page shows and edits the one in use. A profile never used
+        starts as a copy of the one it is picked from.</p>
+      <div class="row">
+        <label>Profile in use</label>
+        <div class="ctl">
+          <select id="prof">
+            <option value="1">1</option>
+            <option value="2">2</option>
+            <option value="3">3</option>
+            <option value="4">4</option>
+          </select>
+        </div>
+      </div>
+      <div class="row">
+        <label>Save to profile<div class="hint">Stores the settings shown now as another
+          profile too, replacing what it held. The profile in use stays the same</div></label>
+        <div class="ctl">
+          <select id="prof-to"></select>
+          <button type="button" id="prof-copy">Save</button>
+        </div>
+      </div>
+      <div class="row">
+        <label>File<div class="hint">Profiles are stored on the puck. Export writes the one in
+          use to a file on this computer; import reads such a file into the one in
+          use</div></label>
+        <div class="ctl">
+          <button type="button" id="prof-export">Export</button>
+          <button type="button" id="prof-import">Import</button>
+          <input type="file" id="prof-file" accept=".json,application/json" class="hide">
+        </div>
+      </div>
+      <div class="row">
+        <label>Hotkeys<div class="hint">On the controller, all four back paddles and a d-pad
+          direction held for half a second: up, right, down and left pick 1 to 4, and it
+          beeps that many times</div></label>
+        <div class="ctl">
+          <select data-key="profile.hotkey">
+            <option value="0">Off</option>
+            <option value="1">On</option>
+          </select>
+        </div>
+      </div>
+    </section>
+
+    <section data-tab="controls">
       <h2>Buttons</h2>
       <p class="why">The Steam Controller's A sits where a Nintendo controller has B.</p>
       <div class="row">
@@ -406,11 +458,11 @@
           </select>
         </div>
       </div>
-      <p class="why">What the paddles and QAM press. As a Pro Controller 2, the upper
-        paddles are GL and GR instead. Pick GL or GR for a lower paddle to have it press
-        the same grip button; in the other controller types those two do nothing. C works
-        as a Pro Controller 2 or a Joy-Con pair, and does nothing as a Switch 1 Pro.
-        Steam + View always presses C.</p>
+      <p class="why">What the paddles and QAM press. The upper paddles have a second pair
+        of settings for the Pro Controller 2, GL and GR unless changed. GL and GR do nothing
+        in the other controller types. C works as a Pro Controller 2 or a Joy-Con pair, and
+        does nothing as a Switch 1 Pro. Steam + View always presses C. TURBO presses nothing
+        itself; see Turbo below.</p>
       <div class="row">
         <label>Back paddle L4<div class="hint">Upper left</div></label>
         <div class="ctl"><select data-key="map.l4" data-targets></select></div>
@@ -418,6 +470,14 @@
       <div class="row">
         <label>Back paddle R4<div class="hint">Upper right</div></label>
         <div class="ctl"><select data-key="map.r4" data-targets></select></div>
+      </div>
+      <div class="row">
+        <label>L4 as a Pro Controller 2<div class="hint">Upper left. GL by default</div></label>
+        <div class="ctl"><select data-key="map.pro2.l4" data-targets></select></div>
+      </div>
+      <div class="row">
+        <label>R4 as a Pro Controller 2<div class="hint">Upper right. GR by default</div></label>
+        <div class="ctl"><select data-key="map.pro2.r4" data-targets></select></div>
       </div>
       <div class="row">
         <label>Back paddle L5<div class="hint">Lower left</div></label>
@@ -430,6 +490,35 @@
       <div class="row">
         <label>QAM<div class="hint">Holding it also wakes the console</div></label>
         <div class="ctl"><select data-key="map.qam" data-targets></select></div>
+      </div>
+    </section>
+
+    <section data-tab="controls">
+      <h2>Triggers</h2>
+      <p class="why">How far a trigger is pulled before ZL or ZR presses, in % of the pull.
+        The console's triggers are buttons, so this is the only point that matters. 16 is
+        what it was before there was a setting.</p>
+      <div class="row">
+        <label>Left trigger</label>
+        <div class="ctl" data-slider="trigger.left"></div>
+      </div>
+      <div class="row">
+        <label>Right trigger</label>
+        <div class="ctl" data-slider="trigger.right"></div>
+      </div>
+    </section>
+
+    <section data-tab="controls">
+      <h2>Turbo</h2>
+      <p class="why">Map a paddle or QAM to TURBO above. Hold it and press a button to turn
+        that button's turbo on; the same again turns it off. A button with turbo on, held,
+        is pressed and let go at the rate below. Works on the face buttons, bumpers,
+        triggers, d-pad, stick clicks, paddles and trackpad clicks. Forgotten when the puck
+        restarts.</p>
+      <div class="row">
+        <label>Rate<div class="hint">Presses a second. Over 15 a game running at 30 frames a
+          second can miss presses</div></label>
+        <div class="ctl" data-slider="turbo.rate"></div>
       </div>
     </section>
 
@@ -468,7 +557,7 @@
         thumb hold.</p>
       <div class="row">
         <label>Window<div class="hint">How long after a release a bounce is held, in ms.
-          0 is off. 30 to 50 suits most sticks</div></label>
+          0 is off. Auto-tune below measures it</div></label>
         <div class="ctl" data-slider="stick.snap_ms"></div>
       </div>
       <div class="row">
@@ -483,14 +572,26 @@
           get through. Lower it if small, quick moves the other way feel late</div></label>
         <div class="ctl" data-slider="stick.snap_thumb_ms"></div>
       </div>
+      <p class="hint stk-key hide" id="snap-note">Real move is not used while Window is under
+        20 ms: the window is over before a move has been held that long.</p>
+      <p class="why">Auto-tune times your sticks' own bounce. Flick each stick to its edge
+        and let it snap back, ten times each, in different directions. It sets Window and
+        Thumb hold to the longest a bounce took to come to rest, plus one report. The
+        deadzone is not used or changed.</p>
+      <div class="actions">
+        <button type="button" id="snap-tune">Auto-tune</button>
+        <button type="button" id="snap-done" class="hide">Finish now</button>
+      </div>
+      <pre id="snap-out" class="log hide"></pre>
     </section>
 
     <section data-tab="sticks">
       <h2>Stick deadzone</h2>
-      <p class="why">A circle around the middle where the stick reads as centered. Past its
-        edge the stick is scaled back out, so it still reaches full travel. Set it a little
-        wider than the bounce the viewer measures and the bounce never reaches a game, at
-        the cost of that much travel around the middle.</p>
+      <p class="why">A circle around the middle where the stick reads as centered, for a
+        stick that drifts. Past its edge the stick is scaled back out, so it still reaches
+        full travel. It costs that much travel around the middle; for snap-back, the filter
+        above costs none. The outer deadzone reaches full output that far short of the
+        stick's edge.</p>
       <div class="row">
         <label>Left stick<div class="hint">In % of full travel. 0 is none</div></label>
         <div class="ctl" data-slider="stick.deadzone.left"></div>
@@ -498,6 +599,35 @@
       <div class="row">
         <label>Right stick<div class="hint">In % of full travel. 0 is none</div></label>
         <div class="ctl" data-slider="stick.deadzone.right"></div>
+      </div>
+      <div class="row">
+        <label>Left stick, outer<div class="hint">In % of full travel. 0 is none</div></label>
+        <div class="ctl" data-slider="stick.outer.left"></div>
+      </div>
+      <div class="row">
+        <label>Right stick, outer<div class="hint">In % of full travel. 0 is none</div></label>
+        <div class="ctl" data-slider="stick.outer.right"></div>
+      </div>
+    </section>
+
+    <section data-tab="sticks">
+      <h2>Stick axes</h2>
+      <p class="why">Applied last, to what the console gets. The viewer and the filters stay
+        with the stick that was moved.</p>
+      <div class="row">
+        <label>Invert left stick</label>
+        <div class="ctl"><label><input type="checkbox" data-key="stick.invert.lx"> Left and right</label>
+          <label><input type="checkbox" data-key="stick.invert.ly"> Up and down</label></div>
+      </div>
+      <div class="row">
+        <label>Invert right stick</label>
+        <div class="ctl"><label><input type="checkbox" data-key="stick.invert.rx"> Left and right</label>
+          <label><input type="checkbox" data-key="stick.invert.ry"> Up and down</label></div>
+      </div>
+      <div class="row">
+        <label>Swap the sticks<div class="hint">The left stick is the console's right, and
+          the right its left</div></label>
+        <div class="ctl"><input type="checkbox" data-key="stick.swap"></div>
       </div>
     </section>
 
@@ -547,6 +677,15 @@
           </select>
         </div>
       </div>
+      <div class="row">
+        <label>Preset<div class="hint">For the controller picked above. Body, button and
+          grip colors as read from real controllers; a color the original lacks is a shade
+          of its body</div></label>
+        <div class="ctl">
+          <select id="color-preset"></select>
+          <button type="button" id="color-random">Random</button>
+        </div>
+      </div>
       <div class="ctypes">
         <div class="ctype" data-ctype="pro1">
       <div class="padwrap">
@@ -581,8 +720,10 @@
             <path data-part="color.pro2.grip" d="m 134.25956,139.48436 c 5.44955,12.38532 5.20184,37.65138 5.20184,37.65138 0,0 -8.90631,10.60205 -13.37615,1.98165 l -6.93578,-13.37615 c 0,0 7.41342,-39.25154 15.11009,-26.25688 z"/>
             <path data-part="color.pro2.body" d="m 82.527344,129.125 c -3.814871,-0.0938 -11.94604,0.85685 -15.957032,9.96289 -2.291285,5.20184 -2.228515,7.61719 -2.228515,7.61719 0,0 7.905667,14.97172 17.154297,19.6914 0.43073,0.21981 15.146424,-0.12503 18.810546,0.0254 3.66612,-0.0895 18.37427,0.49973 18.80859,0.28711 9.32582,-4.56528 17.47852,-19.40429 17.47852,-19.40429 0,0 0.10293,-2.41314 -2.10156,-7.65235 -5.14542,-12.22861 -17.85547,-10.08398 -17.85547,-10.08398 l -2.02344,2.44531 -6.4414,0.0156 -2.64454,-1.09571 -4.92382,-0.18554 -4.927739,0.10351 -2.662109,1.05274 -6.439453,-0.125 -1.982422,-2.47657 c 0,0 -0.79283,-0.14647 -2.064453,-0.17773 z"/>
             <path data-part="color.pro2.buttons" d="m 117.29233,144.38187 c 0,1.62455 -1.38776,2.94151 -3.09966,2.94151 -1.71189,0 -3.09966,-1.31696 -3.09966,-2.94151 0,-1.62456 1.38777,-2.94152 3.09966,-2.94152 1.7119,0 3.09966,1.31696 3.09966,2.94152 z m 4.08716,0 c 0,1.62455 1.38776,2.94151 3.09966,2.94151 1.71189,0 3.09966,-1.31696 3.09966,-2.94151 0,-1.62456 -1.38777,-2.94152 -3.09966,-2.94152 -1.7119,0 -3.09966,1.31696 -3.09966,2.94152 z m -1.75263,-2.30712 c 1.62444,0.0192 2.9577,-1.35292 2.97792,-3.0647 0.0202,-1.71177 -1.28026,-3.115 -2.9047,-3.13419 -1.62444,-0.0192 -2.9577,1.35293 -2.97792,3.0647 -0.0202,1.71178 1.28026,3.115 2.9047,3.13419 z m -0.0483,4.08687 c 1.62444,0.0192 2.92491,1.42241 2.90469,3.13419 -0.0202,1.71177 -1.35348,3.08389 -2.97792,3.0647 -1.62444,-0.0192 -2.92491,-1.42241 -2.90469,-3.13419 0.0202,-1.71177 1.35348,-3.08389 2.97792,-3.0647 z"/>
-            <circle data-part="color.pro2.highlight" cx="78.770645" cy="144.84633" r="4.211009"/>
-            <circle data-part="color.pro2.highlight" cx="109.30046" cy="155.74541" r="4.211009"/>
+            <circle data-part="color.pro2.skirtl" cx="78.770645" cy="144.84633" r="4.211009"/>
+            <circle data-part="color.pro2.skirtr" cx="109.30046" cy="155.74541" r="4.211009"/>
+            <circle data-part="color.pro2.caps" cx="78.770645" cy="144.84633" r="2.9"/>
+            <circle data-part="color.pro2.caps" cx="109.30046" cy="155.74541" r="2.9"/>
             <path data-part="color.pro2.buttons" d="m 42.251953,118.29492 -3.048828,0.0176 -0.111328,8.26953 -8.128906,0.0586 0.01563,2.98046 -0.01563,2.97852 8.128906,0.0586 0.111328,8.26953 3.048828,0.0176 3.048828,-0.0176 0.111328,-8.26953 8.128907,-0.0586 -0.01563,-2.97852 0.01563,-2.98046 -8.128907,-0.0586 -0.111328,-8.26953 z" transform="matrix(0.55005193,0,0,0.55005193,64.7704,84.858287)"/>
           </g>
         </svg>
@@ -596,12 +737,33 @@
         <div class="ctl"><input type="color" data-color="color.pro2.buttons"></div>
       </div>
       <div class="row">
-        <label>Highlight<div class="hint">Keep it different from the body</div></label>
+        <label>Backplate<div class="hint">The band along the top edge of the console's
+          icon. Keep it different from the body</div></label>
         <div class="ctl"><input type="color" data-color="color.pro2.highlight"></div>
       </div>
       <div class="row">
         <label>Grips<div class="hint">Keep it different from the body</div></label>
         <div class="ctl"><input type="color" data-color="color.pro2.grip"></div>
+      </div>
+      <div class="row">
+        <label>Left stick ring</label>
+        <div class="ctl"><input type="color" data-color="color.pro2.skirtl"></div>
+      </div>
+      <div class="row">
+        <label>Right stick ring</label>
+        <div class="ctl"><input type="color" data-color="color.pro2.skirtr"></div>
+      </div>
+      <div class="row">
+        <label>Stick caps</label>
+        <div class="ctl"><input type="color" data-color="color.pro2.caps"></div>
+      </div>
+      <div class="row">
+        <label>ZL<div class="hint">Not drawn on the icon in Controllers</div></label>
+        <div class="ctl"><input type="color" data-color="color.pro2.trigl"></div>
+      </div>
+      <div class="row">
+        <label>ZR<div class="hint">Not drawn on the icon in Controllers</div></label>
+        <div class="ctl"><input type="color" data-color="color.pro2.trigr"></div>
       </div>
         </div>
         <div class="ctype" data-ctype="pair">
@@ -700,6 +862,16 @@
         <label>Channel<div class="hint">2 to 80</div></label>
         <div class="ctl"><input type="number" data-key="rf.channel" min="2" max="80"></div>
       </div>
+      <p class="why">A scan listens on every channel between polls, for 5 to 15 seconds,
+        with the controller still connected. Each bar is how much of the time a channel was
+        busy; the line is the loudest it got. Scan while the Wi-Fi and Bluetooth around the
+        console are in use, or the channels they use look clear.</p>
+      <div class="actions">
+        <button type="button" id="scan-run">Scan channels</button>
+        <span id="scan-pick"></span>
+      </div>
+      <canvas id="scan-cv" class="stk-t hide" width="600" height="150"></canvas>
+      <pre id="scan-out" class="log hide"></pre>
     </section>
 
     <section data-tab="controls">
@@ -734,6 +906,30 @@
           same for the right pad and stick. With a box clear, that pad does nothing.</div></label>
         <div class="ctl"><input type="checkbox" data-key="pad.stick.right"></div>
       </div>
+      <div class="row">
+        <label>Left trackpad as buttons<div class="hint">A d-pad has eight directions and
+          leaves the middle out. A B X Y are placed as on a Nintendo controller, X at the
+          top. Not with the trackpad mouse</div></label>
+        <div class="ctl">
+          <select data-key="pad.buttons.left">
+            <option value="0">Off</option>
+            <option value="1">D-pad, on a click</option>
+            <option value="3">D-pad, on a touch</option>
+            <option value="2">A B X Y, on a click</option>
+          </select>
+        </div>
+      </div>
+      <div class="row">
+        <label>Right trackpad as buttons</label>
+        <div class="ctl">
+          <select data-key="pad.buttons.right">
+            <option value="0">Off</option>
+            <option value="1">D-pad, on a click</option>
+            <option value="3">D-pad, on a touch</option>
+            <option value="2">A B X Y, on a click</option>
+          </select>
+        </div>
+      </div>
     </section>
 
     <section data-tab="puck">
@@ -757,6 +953,44 @@
           As a Pro Controller 2, each poll also sends its report itself, with the newest
           input it got. Applies immediately.</div></label>
         <div class="ctl"><input type="checkbox" data-key="latency.low"></div>
+      </div>
+      <div class="row">
+        <label>In step with the console<div class="hint">Pro Controller 2 with low latency
+          on. The console reads input on its own clock, so a report waits anywhere from
+          nothing to a whole read interval, and that wait drifts over minutes. This times
+          each poll so the report is ready 0.6 ms before the read. The latency readout on
+          the Debug tab shows it as USB wait. Applies immediately.</div></label>
+        <div class="ctl"><input type="checkbox" data-key="latency.sync"></div>
+      </div>
+    </section>
+
+    <section data-tab="puck">
+      <h2>Battery shown on the console</h2>
+      <p class="why">The console draws a battery for each controller from a level, 0 to 9, a
+        charging flag and an external-power flag in every input report. The puck fills them
+        from the Steam Controller's battery report. Until the controller has sent one, it
+        reports the fixed values.</p>
+      <div class="row">
+        <label>Report<div class="hint">Fixed is level 8, charging, on external power: what a
+          Pro Controller 2 on a cable reports</div></label>
+        <div class="ctl">
+          <select data-key="battery.fixed">
+            <option value="0">The controller's battery</option>
+            <option value="1">Fixed</option>
+          </select>
+        </div>
+      </div>
+    </section>
+
+    <section data-tab="puck">
+      <h2>Auto power-off</h2>
+      <p class="why">Turns the controller off once it has been put down and left alone. The
+        grip sensors say whether it is held; held, it stays on however long nothing is
+        pressed.</p>
+      <div class="row">
+        <label>After<div class="hint">Minutes put down with nothing touched. 0 is
+          never</div></label>
+        <div class="ctl" data-slider="idle.off_min"></div>
       </div>
     </section>
 
@@ -1198,8 +1432,11 @@
     $('#fw').textContent = 'Settings format version ' + (v.version || '?') +
                            (WIRE ? ' · changes apply immediately, and save with the button or when the ' +
                             'controller turns off' : ' · changes save immediately');
+    $('#prof').value = v.profile || '1';
+    profTargets();
     paintPad();
     showCurves(true);
+    snapShow();
     await loadLag();
     await loadRev();
     await loadLink();
@@ -1235,7 +1472,8 @@
       } else {
         setStatus((r.unsaved === '1' ? 'Applied ' : 'Saved ') + key, 'ok');
         showUnsaved(r.unsaved);
-        if (/^stick\.(curve|deadzone)/.test(key)) { showCurves(false); }
+        if (/^stick\.(curve|deadzone|outer)/.test(key)) { showCurves(false); }
+        if (key === 'stick.snap_ms') { snapShow(); }
       }
     } catch (e) {
       setStatus(String(e.message || e), 'bad');
@@ -1265,23 +1503,201 @@
   }
 
   /* A color is three settings; send all three, then report once. */
+  /* A color is three settings. True once all three are in. */
+  async function sendColor(k, hex) {
+    const m = hex.match(/^#(..)(..)(..)$/);
+    if (!m) { return false; }
+    for (const [i, part] of ['r', 'g', 'b'].entries()) {
+      const r = await send('set ' + k + '.' + part + ' ' + parseInt(m[i + 1], 16));
+      if (r.error) { setStatus(r.error, 'bad'); return false; }
+      showUnsaved(r.unsaved);
+    }
+    colorStored[k] = hex.toLowerCase();
+    return true;
+  }
+
   async function changeColor(el) {
     const k = el.dataset.color;
-    const m = el.value.match(/^#(..)(..)(..)$/);
-    if (!m) { return; }
     try {
-      for (const [i, part] of ['r', 'g', 'b'].entries()) {
-        const r = await send('set ' + k + '.' + part + ' ' +
-                             parseInt(m[i + 1], 16));
-        if (r.error) { setStatus(r.error, 'bad'); return; }
-      }
-      colorStored[k] = el.value.toLowerCase();
+      if (!await sendColor(k, el.value)) { return; }
       setStatus('Saved ' + k + ' · replug the puck to see it', 'ok');
       showColors();
     } catch (e) {
       setStatus(String(e.message || e), 'bad');
     }
   }
+
+  /* --- color presets ---------------------------------------------------------
+   *
+   * Joy-Con: body and buttons as stored in the controllers, from the list
+   * kept at switchbrew.org/wiki/Joy-Con. A pair is left then right; one pair
+   * of values is both halves.
+   *
+   * Pro Controller: body, buttons, left grip, right grip. The plain one and
+   * the Xenoblade and Splatoon 2 body values are from the Joy-Con Toolkit
+   * thread on GBAtemp; the rest were read off owners' controllers in another
+   * thread there and are less sure. No values were found for the Monster
+   * Hunter editions.
+   */
+  const JOYCON_COLORS = [
+    ['Gray', '#828282', '#0F0F0F'],
+    ['Neon Blue / Neon Red', '#0AB9E6', '#001E1E', '#FF3C28', '#1E0A0A'],
+    ['Neon Red / Neon Blue', '#FF3C28', '#1E0A0A', '#0AB9E6', '#001E1E'],
+    ['Neon Yellow', '#E6FF00', '#142800'],
+    ['Neon Green / Neon Pink', '#1EDC00', '#002800', '#FF3278', '#28001E'],
+    ['Neon Pink / Neon Green', '#FF3278', '#28001E', '#1EDC00', '#002800'],
+    ['Red', '#E10F00', '#280A0A'],
+    ['Blue / Neon Yellow', '#4655F5', '#00000A', '#E6FF00', '#142800'],
+    ['Neon Purple / Neon Orange', '#B400E6', '#140014', '#FAA005', '#0F0A00'],
+    ['White', '#E6E6E6', '#323232'],
+    ['Pastel Pink / Pastel Yellow', '#FFAFAF', '#372D2D', '#F5FF82', '#32332D'],
+    ['Pastel Purple / Pastel Green', '#F0CBEB', '#373037', '#BCFFC8', '#2D322D'],
+    ['Black (developer kit)', '#313131', '#0F0F0F'],
+    ['Let\'s Go Eevee / Pikachu', '#C88C32', '#281900', '#FFDC00', '#322800'],
+    ['Labo Creators Contest', '#D7AA73', '#1E1914'],
+    ['Dragon Quest XI S', '#1473FA', '#00000F'],
+    ['Animal Crossing: New Horizons', '#82FF96', '#0A1E0A', '#96F5F5', '#0A1E28'],
+    ['Fortnite Wildcat', '#FFCC00', '#1A1100', '#0084FF', '#000F1E'],
+    ['Fortnite Fleet Force', '#0084FF', '#000F1E', '#FFCC00', '#1A1100'],
+    ['Mario Red & Blue', '#F04614', '#1E1914'],
+    ['Monster Hunter Rise', '#818282', '#0E0F0F'],
+    ['Skyward Sword', '#2D50F0', '#1E0F46', '#500FC8', '#00051E'],
+    ['Splatoon 3', '#6455F5', '#28282D', '#C3FA05', '#1E1E28'],
+    ['Scarlet / Violet', '#F07341', '#322D1E', '#9650AA', '#32322D'],
+    ['Tears of the Kingdom', '#D2BE69', '#32322D'],
+  ];
+  const PROCON_COLORS = [
+    ['Pro Controller', '#323232', '#FFFFFF', '#323232', '#323232'],
+    ['Splatoon 2 Edition', '#313232', '#FFFFFF', '#1EDC00', '#FF3278'],
+    ['Xenoblade Chronicles 2 Edition', '#323132', '#FFFFFF', '#FF3278', '#FF3278'],
+    ['Super Smash Bros. Ultimate Edition', '#2D2D2D', '#E6E6E6', '#FFFFFF', '#FFFFFF'],
+    ['Splatoon 3 Edition', '#2D2D2D', '#E6E6E6', '#6455F5', '#C3FA05'],
+    ['Tears of the Kingdom Edition', '#2D2D2D', '#E6E6E6', '#464646', '#FFFFFF'],
+    /* Pro Controller 2, design format 0x04, from ndeadly's design_info.md: after the
+       four, { ZL, ZR, stick caps, left ring, right ring }. */
+    ['Pro Controller 2', '#232323', '#A0A0A0', '#323232', '#E6E6E6'],
+    ['Zelda 40th Anniversary Edition (Switch 2)', '#232323', '#A0A0A0', '#3C644B', '#CDB941',
+     ['#CDB941', '#CDB941', '#282828', '#286E4B', '#CDB941']],
+  ];
+  const PUCK_COLORS = ['Pair-Raught',
+    { 'color.body': '#2F4BBD', 'color.buttons': '#FF0909',
+      'color.pro2.body': '#4A1685', 'color.pro2.buttons': '#EACB51',
+      'color.pro2.highlight': '#04E83E', 'color.pro2.grip': '#0A175A',
+      'color.pro2.trigl': '#04E83E', 'color.pro2.trigr': '#04E83E', 'color.pro2.caps': '#282828',
+      'color.pro2.skirtl': '#04E83E', 'color.pro2.skirtr': '#04E83E',
+      'color.jcl.body': '#304AB4', 'color.jcl.buttons': '#43B02A',
+      'color.jcl.highlight': '#E8C022', 'color.jcl.grip': '#4A3D80',
+      'color.jcr.body': '#5C4B99', 'color.jcr.buttons': '#43B02A',
+      'color.jcr.highlight': '#E8C022', 'color.jcr.grip': '#4A3D80' }];
+
+  const rgbOf = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  const hexOf = c => '#' + c.map(v => hex2(Math.max(0, Math.min(255, Math.round(v))))).join('');
+  /* Toward white for t over 0, toward black under it */
+  const shade = (h, t) => hexOf(rgbOf(h).map(v => t > 0 ? v + (255 - v) * t : v * (1 + t)));
+  const lum = h => { const [r, g, b] = rgbOf(h); return (0.299 * r + 0.587 * g + 0.114 * b) / 255; };
+  /* The console draws no sticks for a highlight or grip the same as the body */
+  const apart = (c, body) => c.toLowerCase() === body.toLowerCase()
+    ? shade(body, lum(body) > 0.5 ? -0.3 : 0.25) : c;
+  /* A half or a whole controller from a body and buttons, and what else is known */
+  function four(body, buttons, highlight, grip) {
+    return [body, buttons, apart(highlight || shade(body, lum(body) > 0.5 ? -0.25 : 0.35), body),
+            apart(grip || shade(body, lum(body) > 0.5 ? -0.4 : 0.2), body)];
+  }
+  /* The settings a preset comes to for one controller type */
+  function colorScheme(type, kind, p) {
+    let l, r;
+    if (kind === 'pro') {		/* body, buttons, left grip, right grip */
+      l = four(p[1], p[2], p[4], p[3]);
+      r = four(p[1], p[2], p[3], p[4]);
+    } else {
+      l = four(p[1], p[2], p[3]);	/* the other half's body as the highlight */
+      r = four(p[3] || p[1], p[4] || p[2], p[3] ? p[1] : null);
+    }
+    const put = (name, c) => ({ [name + '.body']: c[0], [name + '.buttons']: c[1],
+                               [name + '.highlight']: c[2], [name + '.grip']: c[3] });
+    if (type === 'pro1') { return { 'color.body': l[0], 'color.buttons': l[1] }; }
+    if (type === 'pro2') { return Object.assign(put('color.pro2', l), pro2More(l[2], p[5])); }
+    return Object.assign(put('color.jcl', l), put('color.jcr', r));
+  }
+  /* The Pro Controller 2's five further colors: as given, or all from the highlight */
+  function pro2More(hi, x) {
+    x = x || [hi, hi, '#282828', hi, hi];
+    return { 'color.pro2.trigl': x[0], 'color.pro2.trigr': x[1], 'color.pro2.caps': x[2],
+             'color.pro2.skirtl': x[3], 'color.pro2.skirtr': x[4] };
+  }
+  function colorRandom(type) {
+    const hsl = (h, s, l) => {
+      const f = n => { const k = (n + h / 30) % 12;
+        return 255 * (l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1))); };
+      return hexOf([f(0), f(8), f(4)]);
+    };
+    const rnd = (a, b) => a + Math.random() * (b - a);
+    const half = h => {
+      const body = hsl(h, rnd(0.45, 0.95), rnd(0.3, 0.7));
+      const buttons = lum(body) > 0.45 ? hsl(h, rnd(0.2, 0.6), rnd(0.06, 0.16)) : hsl(h, rnd(0.1, 0.5), rnd(0.85, 0.95));
+      return four(body, buttons, hsl((h + rnd(140, 220)) % 360, rnd(0.7, 1), rnd(0.45, 0.65)),
+                  hsl((h + rnd(-40, 40) + 360) % 360, rnd(0.4, 0.9), rnd(0.2, 0.45)));
+    };
+    const h = rnd(0, 360), l = half(h), r = half((h + rnd(60, 300)) % 360);
+    const put = (name, c) => ({ [name + '.body']: c[0], [name + '.buttons']: c[1],
+                               [name + '.highlight']: c[2], [name + '.grip']: c[3] });
+    if (type === 'pro1') { return { 'color.body': l[0], 'color.buttons': l[1] }; }
+    if (type === 'pro2') {		/* a ring per stick: the second from the other half */
+      return Object.assign(put('color.pro2', l),
+                           pro2More(l[2], [l[2], r[2], lum(l[0]) > 0.45 ? '#282828' : shade(l[0], -0.4), l[2], r[2]]));
+    }
+    return Object.assign(put('color.jcl', l), put('color.jcr', r));
+  }
+  {
+    const sel = $('#color-preset');
+    sel.add(new Option('Pick one', ''));
+    sel.add(new Option(PUCK_COLORS[0] + ' default', 'puck'));
+    const group = (label, list, kind) => {
+      const g = document.createElement('optgroup');
+      g.label = label;
+      list.forEach((p, i) => g.appendChild(new Option(p[0], kind + ':' + i)));
+      sel.appendChild(g);
+    };
+    group('Pro Controller', PROCON_COLORS, 'pro');
+    group('Joy-Con', JOYCON_COLORS, 'jc');
+  }
+  let colorBusy = false;
+  async function applyColors(set, what) {
+    if (!writer || colorBusy) { return; }
+    colorBusy = true;
+    $('#color-preset').disabled = $('#color-random').disabled = true;
+    try {
+      const todo = Object.entries(set).filter(([k, c]) => colorStored[k] !== c.toLowerCase());
+      for (const [i, [k, c]] of todo.entries()) {
+        const pick = document.querySelector('[data-color="' + k + '"]');
+        if (pick) { pick.value = c.toLowerCase(); paintPad(); }
+        setStatus('Setting colors, ' + (i + 1) + ' of ' + todo.length);
+        if (!await sendColor(k, c)) { return; }
+      }
+      showColors();
+      setStatus(what + ' · replug the puck to see it', 'ok');
+    } catch (e) {
+      setStatus(String(e.message || e), 'bad');
+    } finally {
+      colorBusy = false;
+      $('#color-preset').disabled = $('#color-random').disabled = false;
+      $('#color-preset').value = '';
+    }
+  }
+  $('#color-preset').addEventListener('change', () => {
+    const v = $('#color-preset').value, type = $('#color-type').value;
+    if (!v) { return; }
+    if (v === 'puck') {
+      const own = { pro1: /^color\.(body|buttons)$/, pro2: /^color\.pro2\./, pair: /^color\.jc[lr]\./ }[type];
+      applyColors(Object.fromEntries(Object.entries(PUCK_COLORS[1]).filter(([k]) => own.test(k))),
+                  'Default colors set');
+      return;
+    }
+    const [kind, i] = v.split(':');
+    const p = (kind === 'pro' ? PROCON_COLORS : JOYCON_COLORS)[+i];
+    applyColors(colorScheme(type, kind, p), p[0] + ' colors set');
+  });
+  $('#color-random').onclick = () => applyColors(colorRandom($('#color-type').value), 'Random colors set');
 
   /* --- chimes -------------------------------------------------------------
    *
@@ -2512,6 +2928,49 @@
         '[data-color="' + el.dataset.part + '"]');
       el.setAttribute('fill', pick && pick.value ? pick.value : '#000000');
     }
+    /* each picker's hex field follows it, unless it is being typed in */
+    for (const hex of document.querySelectorAll('input.hex')) {
+      if (hex !== document.activeElement) {
+        hex.value = hex.nextElementSibling.value.toUpperCase();
+        hex.classList.remove('bad');
+      }
+    }
+  }
+
+  /* Beside each color picker: its value as #RRGGBB, which can be typed or pasted
+     (with or without the #, or as three digits), and a button that picks a color
+     from anywhere on the screen where the browser has EyeDropper (Chrome, Edge). */
+  for (const pick of document.querySelectorAll('input[type=color][data-color]')) {
+    const put = c => {
+      pick.value = c.toLowerCase();
+      paintPad();
+      pick.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    const hex = document.createElement('input');
+    hex.type = 'text'; hex.className = 'hex'; hex.maxLength = 7; hex.spellcheck = false;
+    hex.setAttribute('aria-label', 'Hex color');
+    const read = () => {
+      let t = hex.value.trim().replace(/^#/, '');
+      if (/^[0-9a-f]{3}$/i.test(t)) { t = t.replace(/./g, '$&$&'); }
+      return /^[0-9a-f]{6}$/i.test(t) ? '#' + t : null;
+    };
+    hex.addEventListener('input', () => hex.classList.toggle('bad', !read()));
+    hex.addEventListener('change', e => {
+      e.stopPropagation();
+      const c = read();
+      if (c) { hex.blur(); put(c); } else { hex.classList.add('bad'); }
+    });
+    hex.addEventListener('keydown', e => { if (e.key === 'Enter') { hex.blur(); } });
+    pick.before(hex);
+    if (window.EyeDropper) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'pick'; b.textContent = 'Pick';
+      b.title = 'Pick a color from the screen';
+      b.onclick = async () => {
+        try { put((await new EyeDropper().open()).sRGBHex); } catch (e) { /* Esc */ }
+      };
+      hex.before(b);
+    }
   }
 
   /* Repaint while a picker is being dragged. Saving still waits for `change`,
@@ -2554,6 +3013,19 @@
               ? ' (connected)' : ' (paired, not in range)'));
     } else {
       $('#f-controller').innerHTML = dot(false, 'None paired');
+    }
+
+    /* Report 0x43 from the controller. Without one, list the report ids it
+       does send, which is what a bug report needs. */
+    if (s.controller_live !== '1') {
+      $('#f-batt').textContent = 'Controller not connected';
+    } else if (s.battery !== undefined) {
+      const st = { 1: '', 2: ', charging', 4: ', charged' }[+s.battery_state];
+      $('#f-batt').textContent = s.battery + '%' + (st === undefined ? '' : st) +
+        (+s.battery_mv ? ' (' + (+s.battery_mv / 1000).toFixed(2) + ' V)' : '');
+    } else {
+      $('#f-batt').textContent = 'Not reported yet' +
+        (s.reports ? ' (reports seen: ' + s.reports + ')' : '');
     }
 
     $('#f-console').innerHTML = s.console_paired === '1'
@@ -2747,12 +3219,219 @@
    * here, from the raw samples, with the firmware's own thresholds.
    */
   const STK_OUT = 0.25, STK_MID = 0.15, STK_REL_MS = 40, STK_LOOK_MS = 80;
+  const STK_REST = 0.04;	/* inside this the stick has come to rest */
   let stkTimer = null, stkHist = [], stkLast = 1, stkLog = [];
   const stkRel = [null, null];	/* per stick: an open release being measured */
   const stkOutAt = [null, null];	/* per stick: last pushed-out sample */
   const cssv = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
   const dzOf = i => (+(document.querySelector(
     '[data-key="stick.deadzone.' + (i ? 'right' : 'left') + '"]') || {}).value || 0) / 100;
+  const odzOf = i => (+(document.querySelector(
+    '[data-key="stick.outer.' + (i ? 'right' : 'left') + '"]') || {}).value || 0) / 100;
+  const numOf = key => document.querySelector('input[type=number][data-key="' + key + '"]');
+  /* Set a slider's number as a person would, so it is sent and the slider follows. */
+  function setNum(key, v) {
+    const num = numOf(key);
+    if (!num) { return; }
+    num.value = v;
+    num.dispatchEvent(new Event('input', { bubbles: true }));
+    num.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  /* Real move needs a move held 20 ms, which a shorter window never reaches. */
+  function snapShow() {
+    const w = +(numOf('stick.snap_ms') || {}).value || 0;
+    const off = w > 0 && w < 20;
+    const row = numOf('stick.snap_pct');
+    if (row) {
+      for (const el of row.parentElement.querySelectorAll('input')) { el.disabled = off; }
+    }
+    $('#snap-note').classList.toggle('hide', !off);
+  }
+  document.addEventListener('input', e => {
+    if (e.target && e.target.dataset && e.target.dataset.key === 'stick.snap_ms') { snapShow(); }
+  });
+
+  /* What a profile holds, by setting. Kept in step with struct puck_prof. */
+  const PROFILE_KEYS = ['map.l4', 'map.r4', 'map.l5', 'map.r5', 'map.qam', 'map.pro2.l4',
+    'map.pro2.r4', 'face.position', 'trigger.left', 'trigger.right', 'turbo.rate',
+    'pad.stick.left', 'pad.stick.right', 'pad.buttons.left', 'pad.buttons.right',
+    'stick.snap_ms', 'stick.snap_pct', 'stick.snap_thumb_ms', 'stick.deadzone.left',
+    'stick.deadzone.right', 'stick.outer.left', 'stick.outer.right', 'stick.curve.left',
+    'stick.curve.right', 'stick.invert.lx', 'stick.invert.ly', 'stick.invert.rx',
+    'stick.invert.ry', 'stick.swap'];
+  function profTargets() {
+    const to = $('#prof-to'), cur = $('#prof').value, keep = to.value;
+    to.textContent = '';
+    for (const o of $('#prof').options) {
+      if (o.value !== cur) { to.add(new Option('Profile ' + o.value, o.value)); }
+    }
+    if (keep && keep !== cur) { to.value = keep; }
+  }
+  $('#prof-copy').onclick = async () => {
+    if (!writer) { return; }
+    try {
+      const r = await send('profile copy ' + $('#prof-to').value);
+      if (r.error) { setStatus(r.error, 'bad'); return; }
+      setStatus('Saved to profile ' + r.copied, 'ok');
+      showUnsaved(r.unsaved);
+    } catch (e) { setStatus(String(e.message || e), 'bad'); }
+  };
+  $('#prof-export').onclick = async () => {
+    if (!writer) { return; }
+    try {
+      const v = await send('get'), set = {};
+      for (const k of PROFILE_KEYS) { if (v[k] !== undefined) { set[k] = +v[k]; } }
+      const blob = new Blob([JSON.stringify({ 'pair-raught-profile': 1, settings: set }, null, 1) + '\n'],
+                            { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'raught-profile-' + (v.profile || '1') + '.json';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      setStatus('Profile ' + (v.profile || '1') + ' exported', 'ok');
+    } catch (e) { setStatus(String(e.message || e), 'bad'); }
+  };
+  $('#prof-import').onclick = () => { if (writer) { $('#prof-file').value = ''; $('#prof-file').click(); } };
+  $('#prof-file').addEventListener('change', async e => {
+    e.stopPropagation();
+    const f = $('#prof-file').files[0];
+    if (!f || !writer) { return; }
+    try {
+      const j = JSON.parse(await f.text());
+      if (!j || j['pair-raught-profile'] !== 1 || typeof j.settings !== 'object') {
+        setStatus('Not a profile exported from this page', 'bad');
+        return;
+      }
+      /* Only a profile's own settings, as whole numbers: nothing else in the file is sent */
+      const todo = PROFILE_KEYS.filter(k => Number.isInteger(j.settings[k]) && j.settings[k] >= 0);
+      let bad = 0, unsaved;
+      for (const [i, k] of todo.entries()) {
+        setStatus('Importing ' + (i + 1) + ' of ' + todo.length);
+        const r = await send('set ' + k + ' ' + j.settings[k]);
+        if (r.error) { bad++; } else { unsaved = r.unsaved; }
+      }
+      await load();
+      showUnsaved(unsaved);
+      setStatus('Imported ' + (todo.length - bad) + ' settings into profile ' + $('#prof').value +
+                (bad ? ', ' + bad + ' this firmware would not take' : ''), bad ? 'bad' : 'ok');
+    } catch (err) { setStatus('Could not read that file: ' + String(err.message || err), 'bad'); }
+  });
+
+  /* Profiles: the puck swaps most of what this page shows, so read it all again. */
+  $('#prof').addEventListener('change', async () => {
+    if (!writer) { return; }
+    try {
+      const r = await send('profile ' + $('#prof').value);
+      if (r.error) { setStatus(r.error, 'bad'); }
+      await load();
+      if (!r.error) {
+        setStatus('Profile ' + r.profile + ' in use', 'ok');
+        showUnsaved(r.unsaved);
+      }
+    } catch (e) {
+      setStatus(String(e.message || e), 'bad');
+    }
+  });
+
+  /* --- the channel scan ------------------------------------------------------
+   *
+   * $scan start, then $scan until it is done: ch=N,peak dBm,busy per mille for
+   * every channel. A channel is judged with its neighbours, since the link is
+   * about 2 MHz wide.
+   */
+  let scanTimer = null;
+  function scanParse(raw) {
+    const out = [];
+    for (const line of raw.split(/\r?\n/)) {
+      const m = line.match(/^ch=(\d+),(-?\d+),(\d+)$/);
+      if (m) { out.push({ ch: +m[1], peak: +m[2], busy: +m[3] / 10 }); }
+    }
+    return out;
+  }
+  function scanRank(chs, now) {
+    const by = new Map(chs.map(c => [c.ch, c]));
+    /* Bluetooth advertises on 2402, 2426 and 2480 MHz, whatever a scan heard there */
+    const ble = ch => [2, 26, 80].some(a => Math.abs(ch - a) <= 1);
+    return chs.filter(c => c.ch === now || !ble(c.ch)).map(c => {
+      const near = [-1, 0, 1].map(d => by.get(c.ch + d)).filter(Boolean);
+      return { ch: c.ch, busy: Math.max(...near.map(n => n.busy)),
+               peak: Math.max(...near.map(n => n.peak)) };
+    }).sort((a, b) => a.busy - b.busy || a.peak - b.peak || b.ch - a.ch);
+  }
+  function scanShow(chs, now) {
+    const cv = $('#scan-cv'), g = cv.getContext('2d');
+    const w = cv.width, h = cv.height, p = 14, bw = (w - 2 * p) / chs.length;
+    cv.classList.remove('hide');
+    g.clearRect(0, 0, w, h);
+    const top = Math.max(5, ...chs.map(c => c.busy));
+    chs.forEach((c, i) => {
+      const x = p + i * bw, bh = (h - 2 * p) * c.busy / top;
+      g.fillStyle = cssv(c.ch === now ? '--accent' : '--dim');
+      g.globalAlpha = c.ch === now ? 1 : 0.6;
+      g.fillRect(x + 1, h - p - Math.max(1, bh), bw - 2, Math.max(1, bh));
+    });
+    g.globalAlpha = 1; g.strokeStyle = cssv('--accent'); g.lineWidth = 1.5; g.beginPath();
+    chs.forEach((c, i) => {
+      /* -100 dBm at the bottom, -30 at the top */
+      const y = h - p - (h - 2 * p) * Math.min(1, Math.max(0, (c.peak + 100) / 70));
+      g.lineTo(p + (i + 0.5) * bw, y);
+    });
+    g.stroke();
+    g.fillStyle = cssv('--dim'); g.font = '11px sans-serif';
+    for (const c of chs) {
+      if (c.ch % 10 === 0) { g.fillText(c.ch, p + (c.ch - chs[0].ch) * bw, h - 2); }
+    }
+    const rank = scanRank(chs, now), best = rank.slice(0, 3), cur = rank.find(c => c.ch === now);
+    const f = c => 'channel ' + String(c.ch).padStart(2) + '  busy ' + c.busy.toFixed(1).padStart(5) +
+      '%  loudest ' + c.peak + ' dBm';
+    $('#scan-out').textContent = 'Bars: busy, up to ' + top.toFixed(0) + '%. Line: loudest, -100 to -30 dBm.\n' +
+      'Each with the channel either side.\nBluetooth\'s advertising channels are left out.\n\n' +
+      'Quietest\n' + best.map(f).join('\n') + (cur ? '\n\nIn use\n' + f(cur) : '');
+    $('#scan-out').classList.remove('hide');
+    const pick = $('#scan-pick');
+    pick.textContent = '';
+    if (cur && best[0].ch !== now && best[0].busy < cur.busy) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = 'Use channel ' + best[0].ch;
+      b.onclick = () => {
+        const el = document.querySelector('[data-key="rf.channel"]');
+        el.value = best[0].ch;
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        pick.textContent = ' Channel ' + best[0].ch + ' from the next power-up.';
+      };
+      pick.appendChild(b);
+    } else if (cur) {
+      pick.textContent = ' The channel in use is as quiet as any.';
+    }
+  }
+  function scanStop() {
+    clearInterval(scanTimer); scanTimer = null;
+    $('#scan-run').disabled = false;
+    $('#scan-run').textContent = 'Scan channels';
+  }
+  $('#scan-run').onclick = async () => {
+    if (!writer || scanTimer) { return; }
+    try {
+      const r = await send('scan start');
+      if (r.error) { setStatus(r.error, 'bad'); return; }
+    } catch (e) { setStatus(String(e.message || e), 'bad'); return; }
+    $('#scan-run').disabled = true;
+    let busy = false;
+    scanTimer = setInterval(async () => {
+      if (busy) { return; }
+      if (!writer) { scanStop(); return; }
+      busy = true;
+      try {
+        const r = await send('scan');
+        if (r.error || r.scan === '0') { scanStop(); setStatus(r.error || 'The scan stopped', 'bad'); }
+        else if (r.scan === '2') { scanStop(); scanShow(scanParse(r.raw || ''), +r['scan.channel']); setStatus('Scan done', 'ok'); }
+        else { $('#scan-run').textContent = 'Scanning, ' + r['scan.pct'] + '%'; }
+      } catch (e) { scanStop(); setStatus(String(e.message || e), 'bad'); }
+      busy = false;
+    }, 700);
+  };
 
   /* --- response curves -----------------------------------------------------
    *
@@ -2780,7 +3459,7 @@
     let warn = false;
     ['left', 'right'].forEach((side, i) => {
       const sel = document.querySelector('.crv[data-side=' + side + ']');
-      const num = curveNum(side), half = +(num || {}).value || 50, dz = dzOf(i);
+      const num = curveNum(side), half = +(num || {}).value || 50, dz = dzOf(i), top = 1 - odzOf(i);
       if (pick) {
         const hit = CURVES.find(c => c[1] === half);
         sel.value = hit ? hit[1] : 'custom';
@@ -2798,7 +3477,7 @@
       g.moveTo(p, p + h); g.lineTo(p + w, p); g.stroke(); g.setLineDash([]);
       g.strokeStyle = cssv('--accent'); g.lineWidth = 2.5; g.beginPath();
       for (let n = 0; n <= w; n++) {
-        const t = Math.max(0, (n / w - dz) / (1 - dz));
+        const t = Math.min(1, Math.max(0, (n / w - dz) / (top - dz)));
         g.lineTo(p + n, p + h - h * t * half / (t * half + (1 - t) * (100 - half)));
       }
       g.stroke();
@@ -2829,13 +3508,15 @@
       if (r) {
         if (e.ms - r.ms > STK_LOOK_MS) {
           stkLog.unshift(r); stkLog.length = Math.min(stkLog.length, 12);
-          stkRel[k] = null; stkShowLog();
+          stkRel[k] = null; stkShowLog(); tuneAdd(r);
         } else {
           const far = -(x * r.px + y * r.py);
           if (far > r.over) { r.over = far; r.overMs = e.ms - r.ms; }
           const ofar = -(ox * r.px + oy * r.py);
           r.leak = Math.max(r.leak, ofar);
           if (!(e.touch & (1 << k)) && r.off === null) { r.off = e.ms - r.ms; }
+          if (m > STK_REST) { r.settle = e.ms - r.ms; }
+          r.last = m;
           continue;
         }
       }
@@ -2847,7 +3528,8 @@
         if (m < STK_MID || dot < 0) {
           if (e.ms - o.ms <= STK_REL_MS) {
             stkRel[k] = { stick: k, ms: e.ms, px: o.px, py: o.py, over: Math.max(0, -dot),
-                          overMs: 0, leak: 0, off: e.touch & (1 << k) ? null : 0 };
+                          overMs: 0, leak: 0, off: e.touch & (1 << k) ? null : 0,
+                          settle: m > STK_REST ? 0 : -1, last: m };
             stkLast = k;
           }
           stkOutAt[k] = null;
@@ -2870,12 +3552,78 @@
       if (w <= 0.02) { return null; }
       if (leak <= 0.02) { return side + ' worst bounce ' + pct(w).trim() + ', none of it reached the console'; }
       return side + ' worst bounce ' + pct(w).trim() + ', up to ' + pct(leak).trim() +
-        ' got through; a ' + Math.min(40, Math.ceil(w * 100) + 3) + '% deadzone hides it alone';
+        ' got through; Auto-tune under Stick snap-back sets the filter for it';
     }).filter(Boolean);
     $('#stk-log').textContent = (lines.length ? lines.join('\n') :
       'Push a stick all the way and let it go.') + (tip.length ? '\n\n' + tip.join('\n') : '');
     $('#stk-log').classList.remove('hide');
   }
+
+  /* --- snap-back auto-tune ----------------------------------------------------
+   *
+   * From the viewer's own releases: how long after a release the raw stick was
+   * last outside STK_REST. The filter arms at the same sample the release is
+   * found at, so that time is the window a bounce needs. One report is added,
+   * the spacing of the samples themselves, since the stick came to rest
+   * somewhere between two of them. The deadzone plays no part.
+   */
+  const TUNE_FLICKS = 10;
+  let tune = null;
+  function tuneStep() {
+    const ts = stkHist.slice(-200).map(e => e.ms), d = [];
+    for (let i = 1; i < ts.length; i++) { if (ts[i] > ts[i - 1]) { d.push(ts[i] - ts[i - 1]); } }
+    d.sort((a, b) => a - b);
+    return d.length ? d[d.length >> 1] : 4;
+  }
+  function tuneAdd(r) {
+    if (!tune) { return; }
+    /* A flick that bounced and then came to rest. One the thumb caught, or that
+       was pushed again inside the look, says nothing about the bounce. */
+    if (r.over < 0.05 || r.last > STK_REST || r.settle < 0 || r.settle > 60) { tuneShow(); return; }
+    tune.t[r.stick].push(r.settle);
+    tuneShow();
+    if (tune.t[0].length >= TUNE_FLICKS && tune.t[1].length >= TUNE_FLICKS) { tuneEnd(); }
+  }
+  function tuneShow(msg) {
+    const o = $('#snap-out');
+    o.classList.remove('hide');
+    o.textContent = msg || ('Flick each stick to its edge and let it snap back.\n' +
+      'Left  ' + tune.t[0].length + ' of ' + TUNE_FLICKS + '\nRight ' + tune.t[1].length + ' of ' + TUNE_FLICKS);
+  }
+  function tuneEnd() {
+    const t = tune;
+    tune = null;
+    $('#snap-tune').textContent = 'Auto-tune';
+    $('#snap-done').classList.add('hide');
+    if (!t) { return; }
+    const all = t.t[0].concat(t.t[1]);
+    if (all.length < 3) {
+      tuneShow('Not enough bounces to go on: ' + all.length + '. Nothing was changed.');
+      return;
+    }
+    const step = tuneStep();
+    const was = [numOf('stick.snap_ms').value, numOf('stick.snap_thumb_ms').value];
+    const ms = Math.min(100, Math.max(8, Math.ceil(Math.max(...all) + step)));
+    const line = (n, a) => a.length ? n + ' ' + a.length + ' bounces, at rest after ' +
+      Math.min(...a) + ' to ' + Math.max(...a) + ' ms' : n + ' none';
+    setNum('stick.snap_ms', ms);
+    setNum('stick.snap_thumb_ms', ms);
+    snapShow();
+    tuneShow(line('Left ', t.t[0]) + '\n' + line('Right', t.t[1]) + '\n' +
+      'Samples ' + step + ' ms apart' + (step > 6 ? ', which is coarse: over the input spy\'s wire with low\n' +
+      'latency on they are 4 ms apart, and the result is closer' : '') + '\n\n' +
+      'Window and Thumb hold set to ' + ms + ' ms. They were ' + was[0] + ' and ' + was[1] + '.');
+  }
+  $('#snap-tune').onclick = async () => {
+    if (!writer) { return; }
+    if (tune) { tune = null; tuneEnd(); $('#snap-out').classList.add('hide'); return; }
+    if (!stkTimer) { await $('#stk-run').onclick(); }
+    tune = { t: [[], []] };
+    $('#snap-tune').textContent = 'Cancel';
+    $('#snap-done').classList.remove('hide');
+    tuneShow();
+  };
+  $('#snap-done').onclick = () => { if (tune) { tuneEnd(); } };
 
   function stkDrawPad(cv, k) {
     const g = cv.getContext('2d'), w = cv.width, c = w / 2, R = c - 12;

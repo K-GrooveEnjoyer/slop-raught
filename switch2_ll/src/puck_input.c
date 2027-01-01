@@ -539,22 +539,31 @@ static uint32_t isqrt64(uint64_t v)
 	return (uint32_t)r;
 }
 
-static void deadzone(int16_t *x, int16_t *y, uint8_t pct)
+static void deadzone(int16_t *x, int16_t *y, uint8_t pct, uint8_t outer)
 {
 	const int32_t full = 32767;
-	int32_t dz, m, out;
+	int32_t dz, top, m, out;
 
-	if (!pct) {
+	if (!pct && !outer) {
 		return;
 	}
+	/*
+	 * The outer deadzone, g_tune.odz_l and odz_r: full output is reached
+	 * `outer` % short of the stick's edge, for a stick that stops short
+	 * of full travel or a game that wants the last few % held exactly.
+	 */
 	dz = full * pct / 100;
+	top = full * (100 - MIN(outer, 50)) / 100;
 	m = (int32_t)isqrt64((uint64_t)((int64_t)*x * *x + (int64_t)*y * *y));
 	if (m <= dz) {
 		*x = 0;
 		*y = 0;
 		return;
 	}
-	out = (int32_t)((int64_t)MIN(m, full) - dz) * full / (full - dz);
+	if (!m) {
+		return;
+	}
+	out = (int32_t)((int64_t)(MIN(m, top) - dz) * full / (top - dz));
 	*x = (int16_t)CLAMP((int64_t)*x * out / m, -32768, 32767);
 	*y = (int16_t)CLAMP((int64_t)*y * out / m, -32768, 32767);
 }
@@ -851,8 +860,9 @@ bool puck_input_update(int slot, const uint8_t *rep, int len)
 			    in->buttons & TB_LSTICKT);
 		snap_filter(&g_snap[slot][1], &in->rx, &in->ry, now,
 			    in->buttons & TB_RSTICKT);
-		deadzone(&in->lx, &in->ly, g_tune.dz_l);
-		deadzone(&in->rx, &in->ry, g_tune.dz_r);
+		deadzone(&in->lx, &in->ly, g_tune.dz_l, g_tune.odz_l);
+		deadzone(&in->rx, &in->ry, g_tune.dz_r,
+			 g_tune.odz_r);
 		stick_curve(&in->lx, &in->ly, g_tune.curve_l);
 		stick_curve(&in->rx, &in->ry, g_tune.curve_r);
 		if (e) {
@@ -862,6 +872,35 @@ bool puck_input_update(int slot, const uint8_t *rep, int len)
 			if (g_tune.record && !puck_usb_has_dongle()) {
 				rev_watch(0, e, now);
 				rev_watch(1, e, now);
+			}
+		}
+		/*
+		 * Inverted axes and swapped sticks, g_tune.axes. Last, and
+		 * after the viewer's copy: the filters, the viewer and the
+		 * recorder all stay with the stick that was moved.
+		 */
+		if (g_tune.axes) {
+			const uint8_t a = g_tune.axes;
+
+			if (a & AXES_INV_LX) {
+				in->lx = (int16_t)-MAX(in->lx, -32767);
+			}
+			if (a & AXES_INV_LY) {
+				in->ly = (int16_t)-MAX(in->ly, -32767);
+			}
+			if (a & AXES_INV_RX) {
+				in->rx = (int16_t)-MAX(in->rx, -32767);
+			}
+			if (a & AXES_INV_RY) {
+				in->ry = (int16_t)-MAX(in->ry, -32767);
+			}
+			if (a & AXES_SWAP) {
+				int16_t tx = in->lx, ty = in->ly;
+
+				in->lx = in->rx;
+				in->ly = in->ry;
+				in->rx = tx;
+				in->ry = ty;
 			}
 		}
 	}

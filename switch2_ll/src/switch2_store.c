@@ -743,6 +743,25 @@ bool switch2_store_load_tune(void *t, size_t min_len, size_t len)
 	return got >= (ssize_t)min_len && got <= (ssize_t)len;
 }
 
+/* The profiles, struct puck_profiles, past every id above. */
+#define NVS_ID_PROFILES 59
+
+int switch2_store_save_profiles(const void *p, size_t len)
+{
+	if (!g_mounted) {
+		return -EIO;
+	}
+	return nvs_write(&fs, NVS_ID_PROFILES, p, len) < 0 ? -EIO : 0;
+}
+
+bool switch2_store_load_profiles(void *p, size_t len)
+{
+	if (!g_mounted) {
+		return false;
+	}
+	return nvs_read(&fs, NVS_ID_PROFILES, p, len) == (ssize_t)len;
+}
+
 #define NVS_ID_FW 48
 
 int switch2_store_save_fw(const void *fw, size_t len)

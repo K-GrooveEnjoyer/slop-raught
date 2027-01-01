@@ -121,7 +121,16 @@ release the filter holds the output at center until one of:
 The cost is delay on a reversal through center, in simulation at 4 ms per report: about 12 ms for a full
 one, 16 ms at 60%, and up to *Thumb hold* below *Real move*. Other stick movement is not delayed.
 
+*Real move* is not used while *Window* is under 20 ms; the page disables it. **Auto-tune** measures the
+sticks in hand: flick each ten times, and it sets *Window* and *Thumb hold* to the longest a bounce took to
+come to rest within 4% of center, plus one report. It does not use or change the deadzone. On the unit
+tested, Window 15 and Thumb hold 10 with the Relaxed curve let one bounce in a run of flicks through.
+
 **Stick deadzone** (Sticks tab). Radial, per stick, 0 to 40%, rescaled so full travel is still reached.
+An outer deadzone, 0 to 30%, reaches full output that far short of the stick's edge.
+
+**Stick axes** (Sticks tab). Invert either axis of either stick, or swap the sticks. Applied last, so the
+viewer and the filters stay with the physical stick.
 
 **Stick response curves** (Sticks tab). Per stick, applied after the deadzone, with direction and full
 travel unchanged. Does not apply to the trackpads. With `x` the distance from center and `b` the output at
@@ -146,6 +155,64 @@ use a deadzone with them.
 **Stick viewer** (Sticks tab). Raw and filtered stick positions with a release log. Runs over the input
 spy's wire in play, or over USB in dongle mode or as the Switch 1 Pro Controller. Dongle mode samples about
 every 11 ms and under-reads the peak of a bounce; in play with low latency on it is every 4 ms.
+
+**Profiles** (Controls tab). Four sets of the mappings, trigger points, turbo rate, trackpad options and
+stick settings. The live settings are the profile in use, picked from a drop-down on the page. No restart. A
+profile never used starts as a copy of the one in use. *Hotkeys*, off by default, also picks one from the
+controller: all four back paddles and a d-pad direction held 0.4 s, up, right, down, left for 1 to 4, with
+that many beeps. *Save to profile* stores the settings in use as another profile too (`$profile copy n`).
+*Export* writes the profile in use to a JSON file and *Import* reads one into it; the profiles themselves
+are kept in the puck's flash.
+
+**Color presets** (Colors tab). For the controller type shown: the puck's defaults, the Joy-Con colors
+listed on [switchbrew](https://switchbrew.org/wiki/Joy-Con) (body and buttons, as stored in the
+controllers), and six Pro Controller editions with their grips, and the Pro Controller 2 and its Zelda 40th Anniversary Edition from ndeadly's design_info.md. The Pro Controller values are from GBAtemp
+threads, read off owners' controllers, and are less certain than the Joy-Con list; none were found for the
+Monster Hunter editions. A color the original does not carry, such as a Joy-Con's highlight, is a shade of
+its body. *Random* picks a scheme.
+
+**Trigger point** (Controls tab). The pull, 2 to 100%, at which ZL or ZR presses. 16% is upstream's fixed
+point.
+
+**Turbo** (Controls tab). Map a paddle or QAM to TURBO. Held, pressing a button toggles that button's
+turbo, and the press is not sent. A button with turbo on is pressed 4 to 20 times a second while held,
+starting pressed. Applies to the physical button, before mapping. Cleared when the puck restarts.
+
+**Trackpads as buttons** (Controls tab). Per pad: an 8-way d-pad on a click or on a touch, or A B X Y on a
+click. Not in the trackpad-mouse type.
+
+**L4 and R4 as a Pro Controller 2.** A second pair of targets, GL and GR by default. Upstream fixes them.
+
+**Pro Controller 2 colors.** Sent as design format 0x04, nine colors: the four, then ZL, ZR, the stick caps
+and a ring color per stick. Format 0x01 drew both rings and the top band from one highlight. Colors saved
+by an earlier build are kept, with the new ones taken from the highlight. Each color also has a hex field, and in Chrome and
+Edge a Pick button that takes a color from anywhere on the screen.
+
+**Controller battery** (Puck tab, over the input spy's wire). Level, charge state and cell voltage from the
+controller's battery report (0x43). If the controller has not sent one, the line lists the report ids it
+has sent instead.
+
+**Battery shown on the console** (Puck tab). As a Pro Controller 2 or Joy-Con pair, the power byte of each
+input report carries the Steam Controller's battery: level scaled to 0..9, the charging flag while it
+charges, external power while it is on a cable. Upstream sends a fixed 0x23 (level 8, charging, external
+power), which is still sent until the controller has reported its battery, or always with *Fixed* chosen.
+The battery voltage reply is unchanged.
+
+**Auto power-off** (Puck tab). Turns the controller off after 1 to 60 minutes with the grip sensors clear
+and no button, touch sensor, trigger or stick changing. Off by default.
+
+**In step with the console** (Puck tab). Pro Controller 2 with low latency on. The console reads the input
+endpoint on its own clock, so a report waits between 0 and one read interval to be collected, and the wait
+drifts as the two clocks do. With this on, each RF pass is timed so its report is handed to USB 0.6 ms
+before the read: a quarter of the measured error is corrected per pass, at most 0.3 ms. In simulation with
+a 4 ms read interval the wait went from 0 to 4 ms (2.0 average) to 0.6 ms average. On one unit over 48 s
+it measured 0.7 ms, with an average input age of 0.9 ms; the latency readout's *USB wait* rows show it. Off
+by default.
+
+**Channel scan** (Controls tab, or `$scan start` then `$scan`). Listens on channels 2 to 80 for 1 ms after
+each pass, 16 times round, with the controller connected, and reports the share of readings over -80 dBm
+and the loudest reading per channel. The page ranks each channel with its neighbors and leaves out
+Bluetooth's advertising channels.
 
 **Mapping.** GL and GR are available as targets for the back paddles and QAM. Trackpads as sticks is set
 per side.
@@ -441,7 +508,7 @@ how many frames have gone out.
 
 To stop it, tick **Disable** on the Input spy card in `RAUGHT.HTM`: the puck then builds and sends
 nothing, with no reflash. Settings over the wire keep working with it disabled. This firmware needs input-spy
-1.18 or later, for the line speed and the config page it serves.
+1.18 or later for the line speed, and 1.19 for a config page with the settings added in `v0.2.2-fork.5`.
 
 For smooth motion: OBS draws a Browser source at the rate set in its properties, so for 60 fps tick
 "Use custom frame rate" and set 60 (or run OBS itself at 60). With an FTDI adapter on Windows, set its

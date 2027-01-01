@@ -57,11 +57,20 @@
  * the controller is held and clear when it is put down, the grip sensors.
  */
 
+#define TB_GRIP    0x30000000u	/* either grip sensor: the controller is held */
+
 /* All four back paddles, the mode-switch chord guard. */
 #define CHORD_BACK4 (TB_R4 | TB_L4 | TB_R5 | TB_L5)
 
-/* Analog-trigger fraction of 0xFF at which a digital ZL/ZR trips. */
-#define TRIG_ON 40
+/*
+ * The analog pull, of 0xFF, at which a digital ZL or ZR trips, from the
+ * trigger point in % (g_tune.trig_l and trig_r). 16% is 40, the fixed point
+ * before there was a setting.
+ */
+static inline uint8_t trig_on(uint8_t pct)
+{
+	return (uint8_t)((unsigned)(pct ? pct : 16) * 255u / 100u);
+}
 
 struct puck_input {
 	uint32_t buttons;	/* TB_* bits */

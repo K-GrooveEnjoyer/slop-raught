@@ -92,8 +92,26 @@ bool rf_link_fast(void);
 /* The same in a Pro Controller 2, where each pass also sends its own report. */
 bool rf_link_pass_sends(void);
 
+/* $scan: start a channel scan, or print where one is. Inside a reply block. */
+void rf_link_scan_command(const char *arg);
+
+/* How much longer, in us, to make the next pass's period for a report that
+ * waited wait_us to be collected. See TUNE_SYNC in rf_link.c.
+ */
+int32_t rf_sync_step(uint32_t wait_us);
+
 /* When slot 0's newest report arrived, rf_micros(). False before the first. */
 bool rf_link_fresh_us(uint32_t *us);
+
+/* Print the controller's battery, if it has reported one, and the report ids
+ * seen from it, as status lines.
+ */
+void rf_link_status_battery(void);
+
+/* The connected controller's battery: percent, charge state (1 discharging,
+ * 2 charging, 4 charged) and millivolts. False until it has reported one.
+ */
+bool rf_link_battery(uint8_t *level, uint8_t *state, uint16_t *mv);
 
 /* The link log: saved with the session's other records, and printed for $link */
 void rf_link_log_save(void);

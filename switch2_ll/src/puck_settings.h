@@ -185,19 +185,34 @@ const char *puck_settings_type_name(uint8_t type);
  * on a Joy-Con) and the grips. The Switch 1 Pro Controller's are col_body
  * and col_buttons above: the console uses only those two of its four.
  */
-#define PUCK_COLORS_VERSION 1
+#define PUCK_COLORS_VERSION 2
 
 #define COL_BODY	0
 #define COL_BUTTONS	1
 #define COL_HIGHLIGHT	2
 #define COL_GRIP	3
 
+/*
+ * pro2x, since version 2: the five further triples of design format 0x04
+ * (ndeadly's design_info.md), which the Pro Controller 2 is now sent as. In it
+ * the third of the first four is the backplate, drawn as the band along the
+ * icon's top edge, and each stick's ring has its own color. Format 0x01 drew
+ * both rings and the band from that one highlight.
+ */
+#define COLX_TRIG_L	0
+#define COLX_TRIG_R	1
+#define COLX_CAPS	2
+#define COLX_SKIRT_L	3
+#define COLX_SKIRT_R	4
+
 struct puck_colors {
 	uint8_t version;
 	uint8_t pro2[4][3];
 	uint8_t jc_l[4][3];
 	uint8_t jc_r[4][3];
+	uint8_t pro2x[5][3];
 };
+#define PUCK_COLORS_V1_LEN offsetof(struct puck_colors, pro2x)
 
 extern struct puck_colors g_col;
 
@@ -240,8 +255,26 @@ extern struct puck_fw g_fw;
  *
  * curve_l, curve_r: the response curve per stick, as its output at half
  * travel, in %. See stick_curve() in puck_input.c.
+ *
+ * Version 8 added everything from trig_l on:
+ *
+ * trig_l, trig_r: how far a trigger is pulled, in %, before ZL or ZR presses.
+ * odz_l, odz_r: an outer deadzone per stick, in %: full output is reached
+ * that far short of the stick's edge.
+ * axes: AXES_*, a stick's axis inverted, or the two sticks swapped.
+ * pad_l, pad_r: PAD_BTN_*, a trackpad as a d-pad or as the face buttons.
+ * map2_l4, map2_r4: what L4 and R4 press as a Pro Controller 2, GL and GR
+ * by default. In the other types map_l4 and map_r4 apply, as before.
+ * turbo_hz: presses a second of a button with turbo on; see switch_pro.c.
+ * idle_min: minutes put down and untouched before the controller is turned
+ * off, 0 for never.
+ * flags: TUNE_SYNC, the RF pass timed against the console's reads, and
+ * TUNE_PROFILE_KEYS, the chord that picks a profile from the controller.
+ * profile: which of the PUCK_PROFILES is in use.
  */
-#define PUCK_TUNE_VERSION 7
+#define PUCK_TUNE_VERSION 8
+#define PUCK_TRIG_PCT 16	/* 40 of 255, the fixed point up to version 7 */
+#define PUCK_TURBO_HZ 10
 #define PUCK_CURVE_LINEAR 50
 #define PUCK_SNAP_PCT 30
 #define PUCK_SNAP_THUMB_MS 40
@@ -257,7 +290,73 @@ struct puck_tune {
 	uint8_t logs;		/* LOG_*, set to run one. None by default. */
 	uint8_t curve_l;	/* left stick, output at half travel, % */
 	uint8_t curve_r;	/* right stick, output at half travel, % */
+	uint8_t trig_l, trig_r;	/* trigger point, % of the pull */
+	uint8_t odz_l, odz_r;	/* outer deadzone, % */
+	uint8_t axes;		/* AXES_* */
+	uint8_t pad_l, pad_r;	/* PAD_BTN_* */
+	uint8_t map2_l4, map2_r4; /* L4 and R4 as a Pro Controller 2 */
+	uint8_t turbo_hz;
+	uint8_t idle_min;	/* 0 = never */
+	uint8_t flags;		/* TUNE_* */
+	uint8_t profile;	/* 0..PUCK_PROFILES-1 */
 };
+
+#define AXES_INV_LX	0x01
+#define AXES_INV_LY	0x02
+#define AXES_INV_RX	0x04
+#define AXES_INV_RY	0x08
+#define AXES_SWAP	0x10
+
+#define PAD_BTN_OFF	0
+#define PAD_BTN_DPAD	1	/* a d-pad, on a click */
+#define PAD_BTN_FACE	2	/* A, B, X and Y by position, on a click */
+#define PAD_BTN_DPAD_TOUCH 3	/* a d-pad, on a touch */
+#define PAD_BTN_MAX	3
+
+#define TUNE_SYNC	0x01
+#define TUNE_PROFILE_KEYS 0x02	/* the profile chord; off by default */
+#define TUNE_BATTERY_FIXED 0x04	/* tell the console "full, on USB power" whatever the controller's battery */
+
+/* Indexes into PAD_TARGETS that the code names; see puck_settings.c. */
+#define PAD_TARGET_GL	19
+#define PAD_TARGET_GR	20
+#define PAD_TARGET_TURBO 22
+
+/*
+ * PROFILES: PUCK_PROFILES sets of the settings that change how the controller
+ * plays, a record of their own. The live settings are the profile in use;
+ * picking another puts them away and takes that one's out. One never used
+ * starts as a copy of the one left. Picked from the config page, and with
+ * TUNE_PROFILE_KEYS set also with all four back paddles and a d-pad
+ * direction: up, right, down, left for 1 to 4.
+ */
+#define PUCK_PROFILES 4
+#define PUCK_PROFILES_VERSION 1
+
+struct puck_prof {
+	uint8_t snap_ms, snap_pct, snap_thumb_ms;
+	uint8_t dz_l, dz_r, curve_l, curve_r;
+	uint8_t trig_l, trig_r, odz_l, odz_r;
+	uint8_t axes, pad_l, pad_r;
+	uint8_t map_l4, map_r4, map_l5, map_r5, map_qam;
+	uint8_t map2_l4, map2_r4;
+	uint8_t face_by_position;
+	uint8_t pad_sticks;	/* PAD_STICK_LEFT and PAD_STICK_RIGHT only */
+	uint8_t turbo_hz;
+};
+
+struct puck_profiles {
+	uint8_t version;
+	uint8_t used;		/* a bit per profile that has been stored */
+	struct puck_prof p[PUCK_PROFILES];
+};
+
+/*
+ * Make profile n the one in use. Applied at once and saved as any setting
+ * changed in play is. Returns 0, -EINVAL, or -EBUSY while a command from the
+ * config page is running. Safe from the RF thread.
+ */
+int puck_settings_profile_pick(uint8_t n);
 
 #define PUCK_TUNE_MIN_LEN 8	/* the record up to version 5 */
 

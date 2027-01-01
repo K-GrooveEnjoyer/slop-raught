@@ -56,6 +56,15 @@
 uint32_t switch_pro_buttons(const struct puck_input *in);
 
 /*
+ * Once for every report from the controller in slot 0, before the buttons
+ * are read: turbo is turned on and off here. See TURBO in switch_pro.c.
+ */
+void switch_pro_track(const struct puck_input *in);
+
+/* The Steam Controller buttons, TB_*, with turbo on. */
+uint32_t switch_pro_turbo(void);
+
+/*
  * The same, for a Pro Controller 2, which has two back buttons of its own.
  * L4 and R4 become GL and GR, reported through `gl` and `gr`, instead of
  * pressing their configured targets. L5, R5 and QAM keep theirs.
